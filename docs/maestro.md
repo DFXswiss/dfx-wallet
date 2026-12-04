@@ -7,7 +7,7 @@ End-to-end UI tests for DFX Wallet using [Maestro](https://maestro.mobile.dev/).
 - Works with Expo dev-client and release builds (no separate test instrumentation needed)
 - YAML flows — low barrier to add coverage
 - Single flow runs against both iOS Simulator and Android Emulator
-- Self-hosted in GitHub Actions, no external service dependency
+- Runs in GitHub Actions on GitHub-hosted runners, no external service dependency
 
 ## Prerequisites
 
@@ -196,10 +196,12 @@ The release Gradle build gets `-Xmx4096m -XX:MaxMetaspaceSize=1024m` so it fits 
 
 ### Triggers
 
-- `pull_request` against `develop` — non-draft PRs only, skipped on doc-only changes (`paths-ignore: '**/*.md', 'docs/**'`). Marking a draft PR as ready-for-review fires the workflow.
-- `workflow_dispatch` — manual run for any branch.
+A run takes 50-90 minutes (iOS build on macOS, Android release build and emulator boot). Runs started by a pull request or a push must stay under 10 minutes, so this workflow has no `pull_request` or `push` trigger:
 
-Concurrent runs on the same PR cancel each other (`concurrency: cancel-in-progress: true`), so rebases don't pile up macOS minutes.
+- `workflow_dispatch` — manual run for any branch: `gh workflow run maestro-e2e.yml --ref <branch>`. Start it for a pull request that changes flows, screens or native modules and link the run in the pull request.
+- Nightly schedule (`cron: '0 2 * * *'`) on `develop`.
+
+A new run on the same branch cancels the older one (`concurrency: cancel-in-progress: true`).
 
 ### Build-time configuration
 

@@ -1,19 +1,18 @@
 name: Maestro E2E
 
+# A run takes 50-90 minutes (iOS build on macOS, Android release build plus
+# emulator), far over the 10-minute limit for pull-request and push runs. It
+# therefore runs only by hand (`gh workflow run maestro-e2e.yml --ref <branch>`)
+# and nightly on develop, never on a pull request or a push.
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [develop]
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/PULL_REQUEST_TEMPLATE.md'
+  schedule:
+    # Nightly on develop. 02:00 UTC, one hour before the visual regression run.
+    - cron: '0 2 * * *'
 
-# Cancel superseded runs on the same PR / branch.
+# Cancel a superseded run of the same branch.
 concurrency:
-  group: maestro-e2e-${{ github.event.pull_request.number || github.ref }}
+  group: maestro-e2e-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -28,8 +27,6 @@ env:
 jobs:
   ios:
     name: iOS Simulator
-    # Skip drafts so WIP pushes don't burn ~30 min of macOS minutes per push.
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft != true
     runs-on: macos-latest
     # The iOS build (xcodebuild + pod install + simctl boot + framework
     # cache) alone takes ~50min on macos-latest. With the MVP Maestro
@@ -37,9 +34,11 @@ jobs:
     # wall on roughly every other PR.
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -83,7 +82,6 @@ jobs:
 
   android:
     name: Android Emulator
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     # The release Gradle build takes ~40min on the smaller Linux runner,
     # plus the emulator-runner's cold-boot (with its own internal retry),
@@ -93,14 +91,16 @@ jobs:
     strategy:
       fail-fast: false
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'

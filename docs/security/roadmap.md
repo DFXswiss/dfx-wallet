@@ -42,16 +42,21 @@ makes later phases possible. None of it requires design or product input.
 
 ### P0.4 — CI hardening
 
-- [ ] Every `uses:` in `.github/workflows/` pinned to a commit SHA, with
-      a trailing `# vX.Y.Z` comment for human reading. Open: `auto-tag.yaml`,
-      `beta-release.yaml`, `beta-release-android.yaml` and
-      `beta-release-ios.yaml` still reference actions by tag.
-- [ ] `permissions: contents: read` at workflow root in every workflow;
+- [x] Every `uses:` in `.github/workflows/` pinned to a commit SHA, with
+      a trailing `# vX.Y.Z` comment for human reading. The pinned
+      `DFXswiss/bitbox-testkit` action itself still uses
+      `actions/setup-go@v5` and `actions/upload-artifact@v4` by tag inside
+      its `action.yml`.
+- [x] `permissions: contents: read` at workflow root in every workflow;
       per-job escalation only where required (CodeQL needs
       `security-events: write`, auto-release-pr needs
-      `pull-requests: write`). Open: the same four release workflows set
-      `contents: write` at the root, and `reclaim-artifact-storage.yml` sets
-      `actions: write` at the root.
+      `pull-requests: write`, the GitHub Release jobs of
+      `beta-release.yaml` need `contents: write`,
+      `reclaim-artifact-storage.yml` needs `actions: write`).
+- [x] Every job has a `timeout-minutes`; every run started by a pull
+      request or a push ends within 10 minutes, waiting included. Long
+      runs (Maestro E2E, visual regression) run only by hand or on a
+      schedule; the `v*` store release is the only longer push run.
 - [x] `check` split into parallel `typecheck`, `lint`, `format`, `test`
       jobs; `audit` retained.
 - **Acceptance**: workflows pass; `permissions` block present in every

@@ -7,8 +7,9 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
+# One run at a time; a second push waits for the first. With a 4-minute limit
+# a waiting run ends within 4 + 4 = 8 minutes.
 concurrency:
   group: auto-release-pr
   cancel-in-progress: false
@@ -17,11 +18,16 @@ jobs:
   create-release-pr:
     name: Create Release PR
     runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Fetch main branch
         run: git fetch origin main
@@ -30,7 +36,7 @@ jobs:
         id: check-pr
         run: |
           PR_COUNT=$(gh pr list --base main --head develop --state open --json number --jq 'length')
-          echo "pr_exists=$([[ $PR_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
+          echo "pr_exists=$([[ $PR_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> "$GITHUB_OUTPUT"
           echo "::notice::Open PRs from develop to main: $PR_COUNT"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -40,8 +46,8 @@ jobs:
         if: steps.check-pr.outputs.pr_exists == 'false'
         run: |
           DIFF_COUNT=$(git rev-list --count origin/main..origin/develop)
-          echo "has_changes=$([[ $DIFF_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
-          echo "commit_count=$DIFF_COUNT" >> $GITHUB_OUTPUT
+          echo "has_changes=$([[ $DIFF_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> "$GITHUB_OUTPUT"
+          echo "commit_count=$DIFF_COUNT" >> "$GITHUB_OUTPUT"
           echo "::notice::Commits ahead of main: $DIFF_COUNT"
 
       - name: Create Release PR

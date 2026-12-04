@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
 
+# The tag is pushed with the deploy key over SSH (a tag pushed with
+# GITHUB_TOKEN would not start the Beta Release workflow), so the token only
+# reads.
 permissions:
-  contents: write
+  contents: read
 
+# One run at a time; a second push waits for the first. With a 4-minute limit
+# a waiting run ends within 4 + 4 = 8 minutes.
 concurrency:
   group: auto-tag
   cancel-in-progress: false
@@ -15,15 +20,17 @@ jobs:
   create-tag:
     name: Create Release Tag
     runs-on: ubuntu-latest
+    timeout-minutes: 4
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       - name: Setup SSH for Deploy Key
-        uses: webfactory/ssh-agent@v0.10.0
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
         with:
           ssh-private-key: ${{ secrets.TAG_DEPLOY_KEY }}
 
@@ -40,7 +47,7 @@ jobs:
             LATEST_TAG="v0.0.0"
           fi
 
-          echo "latest_tag=$LATEST_TAG" >> $GITHUB_OUTPUT
+          echo "latest_tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
           echo "::notice::Latest tag: $LATEST_TAG"
 
       - name: Calculate next version
@@ -56,7 +63,7 @@ jobs:
           NEW_PATCH=$((PATCH + 1))
           NEW_TAG="v${MAJOR}.${MINOR}.${NEW_PATCH}"
 
-          echo "new_tag=$NEW_TAG" >> $GITHUB_OUTPUT
+          echo "new_tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
           echo "::notice::New tag: $NEW_TAG"
 
       - name: Check if tag exists
@@ -65,9 +72,9 @@ jobs:
           NEW_TAG="${{ steps.next-version.outputs.new_tag }}"
           if git rev-parse "$NEW_TAG" >/dev/null 2>&1; then
             echo "::error::Tag $NEW_TAG already exists!"
-            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "exists=true" >> "$GITHUB_OUTPUT"
           else
-            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Create and push tag

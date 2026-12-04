@@ -5,8 +5,12 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# Store release: the builds wait for EAS (`--wait`) and take longer than the
+# 10 minutes allowed for ordinary push runs. It starts only from a `v*` release
+# tag (pushed by auto-tag.yaml) or by hand, never from a pull request or a
+# branch push. Only the jobs that write the GitHub Release get contents: write.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: beta-release
@@ -16,6 +20,9 @@ jobs:
   create-release:
     name: Create Release
     runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - name: Ensure GitHub Release exists
@@ -31,12 +38,18 @@ jobs:
     needs: [create-release]
     if: ${{ always() && !cancelled() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped') }}
     runs-on: ubuntu-latest
+    # Waits for the EAS cloud build (queue included).
+    timeout-minutes: 120
+    permissions:
+      contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -45,7 +58,7 @@ jobs:
         run: npm ci
 
       - name: Setup EAS
-        uses: expo/expo-github-action@v9
+        uses: expo/expo-github-action@5273c2136bd09c2a341fe3340d3e767ce5a13015 # v9
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
@@ -55,7 +68,7 @@ jobs:
           BUILD_JSON=$(eas build --platform android --profile github-apk --non-interactive --wait --json)
           echo "$BUILD_JSON" > /tmp/android-build.json
           APK_URL=$(echo "$BUILD_JSON" | jq -r '.[0].artifacts.buildUrl // .[0].artifacts.applicationArchiveUrl // empty')
-          echo "APK_URL=$APK_URL" >> $GITHUB_ENV
+          echo "APK_URL=$APK_URL" >> "$GITHUB_ENV"
           if [[ "$GITHUB_REF" == refs/tags/v* ]] && [ -z "$APK_URL" ]; then
             echo "APK_URL is empty for tag ref; failing closed." >&2
             exit 1
@@ -83,12 +96,18 @@ jobs:
     needs: [create-release]
     if: ${{ always() && !cancelled() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped') }}
     runs-on: ubuntu-latest
+    # Waits for the EAS cloud build (queue included).
+    timeout-minutes: 120
+    permissions:
+      contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -97,7 +116,7 @@ jobs:
         run: npm ci
 
       - name: Setup EAS
-        uses: expo/expo-github-action@v9
+        uses: expo/expo-github-action@5273c2136bd09c2a341fe3340d3e767ce5a13015 # v9
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
@@ -107,7 +126,7 @@ jobs:
           BUILD_JSON=$(eas build --platform ios --profile production --non-interactive --wait --json)
           echo "$BUILD_JSON" > /tmp/ios-build.json
           IPA_URL=$(echo "$BUILD_JSON" | jq -r '.[0].artifacts.buildUrl // .[0].artifacts.applicationArchiveUrl // empty')
-          echo "IPA_URL=$IPA_URL" >> $GITHUB_ENV
+          echo "IPA_URL=$IPA_URL" >> "$GITHUB_ENV"
           if [[ "$GITHUB_REF" == refs/tags/v* ]] && [ -z "$IPA_URL" ]; then
             echo "IPA_URL is empty for tag ref; failing closed." >&2
             exit 1
@@ -134,16 +153,21 @@ jobs:
     name: Publish GitHub Release
     needs: [build-android, build-ios]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Generate Changelog
         id: changelog
-        uses: mikepenz/release-changelog-builder-action@v6.2.3
+        uses: mikepenz/release-changelog-builder-action@b0db9d18b53447ef9f940a46c8f31653c4d9f621 # v6.5.0
         with:
           configurationJson: |
             {
