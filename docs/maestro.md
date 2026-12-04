@@ -196,7 +196,7 @@ The release Gradle build gets `-Xmx4096m -XX:MaxMetaspaceSize=1024m` so it fits 
 
 ### Triggers
 
-A run takes 50-90 minutes (iOS build on macOS, Android release build and emulator boot). Runs started by a pull request or a push must stay under 10 minutes, so this workflow has no `pull_request` or `push` trigger:
+A run takes 20-100 minutes (iOS build on macOS, Android release build and emulator boot). Runs started by a pull request or a push must stay under 10 minutes, so this workflow has no `pull_request` or `push` trigger:
 
 - `workflow_dispatch` — manual run for any branch: `gh workflow run maestro-e2e.yml --ref <branch>`. Start it for a pull request that changes flows, screens or native modules and link the run in the pull request.
 - Nightly schedule (`cron: '0 2 * * *'`) on `develop`.

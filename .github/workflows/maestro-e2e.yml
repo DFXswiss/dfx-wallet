@@ -1,6 +1,6 @@
 name: Maestro E2E
 
-# A run takes 50-90 minutes (iOS build on macOS, Android release build plus
+# A run takes 20-100 minutes (iOS build on macOS, Android release build plus
 # emulator), far over the 10-minute limit for pull-request and push runs. It
 # therefore runs only by hand (`gh workflow run maestro-e2e.yml --ref <branch>`)
 # and nightly on develop, never on a pull request or a push.

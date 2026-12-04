@@ -243,8 +243,8 @@ All workflows in `.github/workflows/` run on GitHub-hosted runners. Every run st
 
 - On every pull request into `develop` or `main`: `CI` (typecheck, lint, format, test with coverage floors, bundle, audit, lockfile, feature matrix, visual coverage, PR policy), `CodeQL` and `Dependency Review`; `BitBox Simulator` when hardware-wallet files change.
 - Pull-request jobs get a read-only token and no secrets.
-- Longer runs start only by hand or on a schedule: `gh workflow run maestro-e2e.yml --ref <branch>` (Maestro E2E, 50-90 min, also nightly) and `gh workflow run visual-regression.yml --ref <branch>` (visual regression, 30-60 min, also nightly). Start them for a pull request that changes screens, flows or native code and link the run in the pull request.
-- Store releases (`beta-release*.yaml`) start only from a release tag or by hand, never from a pull request or a branch push. They are not checks. The one exception to the 10-minute rule is `beta-release.yaml`, started by the `v*` tag that `auto-tag.yaml` pushes: it waits for both EAS cloud builds and usually takes 20-40 minutes (limit 120 minutes per build job). `beta-release-ios.yaml` and `beta-release-android.yaml` only queue the EAS build (`--no-wait`) and stay under 10 minutes.
+- Longer runs start only by hand or on a schedule: `gh workflow run maestro-e2e.yml --ref <branch>` (Maestro E2E, 20-100 min, also nightly) and `gh workflow run visual-regression.yml --ref <branch>` (visual regression, 30-60 min, also nightly). Start them for a pull request that changes screens, flows or native code and link the run in the pull request.
+- Store releases (`beta-release*.yaml`) start only from a release tag or by hand, never from a pull request or a branch push. They are not checks. The one exception to the 10-minute rule is `beta-release.yaml`, started by the `v*` tag that `auto-tag.yaml` pushes: it waits for both EAS cloud builds and takes longer than 10 minutes (an estimate: there is no recorded run yet; limit 120 minutes per build job). `beta-release-ios.yaml` and `beta-release-android.yaml` only queue the EAS build (`--no-wait`) and stay under 10 minutes.
 
 ## Security
 

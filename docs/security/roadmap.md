@@ -57,8 +57,8 @@ makes later phases possible. None of it requires design or product input.
       request or by a push of a branch ends within 10 minutes, waiting
       included. Long runs (Maestro E2E, visual regression) run only by
       hand or on a schedule. The one exception is the store release
-      `beta-release.yaml`, started by a `v*` tag (20-40 minutes while it
-      waits for the EAS builds).
+      `beta-release.yaml`, started by a `v*` tag; it waits for the EAS
+      builds and takes longer than 10 minutes (estimated, no recorded run).
 - [x] `check` split into parallel `typecheck`, `lint`, `format`, `test`
       jobs; `audit` retained.
 - **Acceptance**: workflows pass; `permissions` block present in every
