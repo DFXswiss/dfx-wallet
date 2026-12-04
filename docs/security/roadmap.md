@@ -43,10 +43,16 @@ makes later phases possible. None of it requires design or product input.
 ### P0.4 — CI hardening
 
 - [x] Every `uses:` in `.github/workflows/` pinned to a commit SHA, with
-      a trailing `# vX.Y.Z` comment for human reading. The pinned
+      a trailing `# vX.Y.Z` comment for human reading. Open: the pinned
       `DFXswiss/bitbox-testkit` action itself still uses
-      `actions/setup-go@v5` and `actions/upload-artifact@v4` by tag inside
-      its `action.yml`.
+      `actions/setup-go@v5`, `marocchino/sticky-pull-request-comment@v2`
+      and `actions/upload-artifact@v4` by tag inside its `action.yml`. The
+      runner resolves all three at job set-up, also for the skipped comment
+      step, so the repository's allowed actions list them as a stopgap and
+      "Require actions to be pinned to a full-length commit SHA" stays off.
+      Follow-up: pin them in a new bitbox-testkit release, update the pin
+      in `bitbox-simulator.yml`, drop the stopgap and switch that setting
+      on.
 - [x] `permissions: contents: read` at workflow root in every workflow;
       per-job escalation only where required (CodeQL needs
       `security-events: write`, auto-release-pr needs
