@@ -42,16 +42,29 @@ makes later phases possible. None of it requires design or product input.
 
 ### P0.4 — CI hardening
 
-- [ ] Every `uses:` in `.github/workflows/` pinned to a commit SHA, with
-      a trailing `# vX.Y.Z` comment for human reading. Open: `auto-tag.yaml`,
-      `beta-release.yaml`, `beta-release-android.yaml` and
-      `beta-release-ios.yaml` still reference actions by tag.
-- [ ] `permissions: contents: read` at workflow root in every workflow;
+- [x] Every `uses:` in `.github/workflows/` pinned to a commit SHA, with
+      a trailing `# vX.Y.Z` comment for human reading. Open: the pinned
+      `DFXswiss/bitbox-testkit` action itself still uses
+      `actions/setup-go@v5`, `marocchino/sticky-pull-request-comment@v2`
+      and `actions/upload-artifact@v4` by tag inside its `action.yml`. The
+      runner resolves all three at job set-up, also for the skipped comment
+      step, so the repository's allowed actions list them as a stopgap and
+      "Require actions to be pinned to a full-length commit SHA" stays off.
+      Follow-up: pin them in a new bitbox-testkit release, update the pin
+      in `bitbox-simulator.yml`, drop the stopgap and switch that setting
+      on.
+- [x] `permissions: contents: read` at workflow root in every workflow;
       per-job escalation only where required (CodeQL needs
       `security-events: write`, auto-release-pr needs
-      `pull-requests: write`). Open: the same four release workflows set
-      `contents: write` at the root, and `reclaim-artifact-storage.yml` sets
-      `actions: write` at the root.
+      `pull-requests: write`, the GitHub Release jobs of
+      `beta-release.yaml` need `contents: write`,
+      `reclaim-artifact-storage.yml` needs `actions: write`).
+- [x] Every job has a `timeout-minutes`; every run started by a pull
+      request or by a push of a branch ends within 10 minutes, waiting
+      included. Long runs (Maestro E2E, visual regression) run only by
+      hand or on a schedule. The one exception is the store release
+      `beta-release.yaml`, started by a `v*` tag; it waits for the EAS
+      builds and takes longer than 10 minutes (estimated, no recorded run).
 - [x] `check` split into parallel `typecheck`, `lint`, `format`, `test`
       jobs; `audit` retained.
 - **Acceptance**: workflows pass; `permissions` block present in every

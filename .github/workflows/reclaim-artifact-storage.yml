@@ -3,19 +3,23 @@ name: Reclaim Actions storage
 on:
   workflow_dispatch:
   schedule:
-    - cron: "27 4 * * *"
+    - cron: '27 4 * * *'
   push:
     branches: [develop]
     paths:
-      - ".github/workflows/reclaim-artifact-storage.yml"
+      - '.github/workflows/reclaim-artifact-storage.yml'
 
 permissions:
-  actions: write
+  contents: read
+
 jobs:
   reclaim:
     name: Delete stored Actions artifacts
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # API calls only; artifacts are kept for at most a day, so there are few.
+    timeout-minutes: 9
+    permissions:
+      actions: write
     steps:
       - name: Delete stored Actions artifacts
         env:

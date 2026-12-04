@@ -204,17 +204,15 @@ This is fragile: a failure in the preceding block leaves the next one starting f
 
 ### Triggering visual regression
 
-Since [#149](https://github.com/DFXswiss/dfx-wallet/pull/149) the workflow no longer fires on every `synchronize` push — visual runs are minutes-expensive on macOS runners and most pushes don't change rendering. Triggers:
+A run takes 30-60 minutes on the macOS runner. Runs started by a pull request or a push must stay under 10 minutes, so the workflow has no `pull_request` or `push` trigger (the `needs-visual` label no longer starts it). Triggers:
 
-- `pull_request` events of type `opened`, `reopened`, `ready_for_review`, `labeled` (not `synchronize`)
-- `workflow_dispatch` — manual run on any branch
+- `workflow_dispatch` — manual run on any branch; both legs (`mvp` and `full`) run
 - Nightly schedule (`cron: '0 3 * * *'`) — drift detection on `develop`
 
-To re-trigger after a push:
+To check a pull request that changes rendering, start the workflow on its branch and link the run in the pull request:
 
 ```bash
-# Toggle the needs-visual label to fire the `labeled` event
-gh pr edit <pr> --remove-label needs-visual && gh pr edit <pr> --add-label needs-visual
+gh workflow run visual-regression.yml --ref <branch>
 ```
 
 ### Refreshing baselines on the CI runner

@@ -34,17 +34,24 @@ concurrency:
   group: bitbox-simulator-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Pull request code runs here, so the token stays read-only. The report is
+# not posted as a pull request comment (that step of the testkit action uses
+# an action without a commit pin and needs pull-requests: write); it stays in
+# the job log and in the `bitbox-simulator` artifact.
 permissions:
   contents: read
-  pull-requests: write # sticky result comment on the PR (skipped for forks)
 
 jobs:
   simulator:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Go install of the testkit CLI plus 15 scenarios take about 1-2 minutes.
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: DFXswiss/bitbox-testkit/.github/actions/bitbox-simulator@45a1253d23b545d801cf5a1f42c040b85e389c7d # v0.5.0
         with:
           testkit-ref: v0.5.0
+          comment-on-pr: 'false'
