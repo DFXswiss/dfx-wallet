@@ -187,8 +187,12 @@ File: `https://passkey.wallet.dfx.swiss/.well-known/apple-app-site-association`
 - `Y4QBY6387T` is the Apple Developer Team ID (`expo.ios.appleTeamId` in
   `app.json`), `wallet.dfx.swiss` the iOS bundle identifier
   (`expo.ios.bundleIdentifier`)
-- The app declares the domain as `webcredentials:passkey.wallet.dfx.swiss` in
-  `expo.ios.associatedDomains`; Apple's CDN fetches the file from the host
+- The app declares the domain as
+  `webcredentials:passkey.wallet.dfx.swiss?mode=developer` in
+  `expo.ios.associatedDomains`. With that alternate mode the device fetches the
+  file directly from the host (no Apple CDN), and only development-signed
+  builds on devices with associated-domains developer mode enabled use it.
+  Apple's CDN fetches the file only once the `?mode=developer` suffix is dropped
 - Only the `webcredentials` service is listed — no `applinks`, so the host
   never becomes a universal-link target
 

@@ -25,7 +25,7 @@ function webcredentialDomains(): string[] {
   const entries: string[] = appConfig.expo.ios.associatedDomains ?? [];
   return entries
     .filter((entry) => entry.startsWith('webcredentials:'))
-    .map((entry) => entry.slice('webcredentials:'.length).split('?')[0]);
+    .map((entry) => entry.slice('webcredentials:'.length).split('?')[0] ?? '');
 }
 
 describe('passkey relying-party ID guard', () => {
