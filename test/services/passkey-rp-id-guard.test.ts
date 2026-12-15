@@ -12,7 +12,7 @@
  * so a change in either place that breaks the pairing fails here.
  */
 import appConfig from '../../app.json';
-import { RP_ID } from '../../src/features/passkey/services/passkey-service';
+import { RP_ID } from '@/features/passkey/services/passkey-service';
 
 jest.mock('react-native', () => ({ Platform: { OS: 'ios', Version: '18' } }));
 jest.mock('react-native-passkey', () => ({
