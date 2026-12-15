@@ -2,7 +2,17 @@ import { Passkey, type PasskeyCreateResult, type PasskeyGetResult } from 'react-
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
 
-const RP_ID = 'dfx.swiss';
+/**
+ * WebAuthn relying-party ID of the wallet passkey.
+ *
+ * A dedicated host, never the apex `dfx.swiss`: WebAuthn lets the RP ID's own
+ * host and every host below it request the credential, and the wallet seed is
+ * derived from its PRF output with public constants. The host serves only the
+ * iOS/Android association files; nothing may ever be deployed or delegated
+ * below it. Must match the `webcredentials:` entry in `app.json` (guarded by
+ * `test/services/passkey-rp-id-guard.test.ts`). See docs/passkey-architecture.md.
+ */
+export const RP_ID = 'passkey.wallet.dfx.swiss';
 const RP_NAME = 'DFX Wallet';
 
 const PRF_SALT = 'dfx-wallet-v1';

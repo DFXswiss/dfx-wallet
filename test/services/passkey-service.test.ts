@@ -141,7 +141,7 @@ describe('createPasskey / PRF extraction', () => {
     await createPasskey();
 
     const arg = mockPasskey.create.mock.calls[0][0];
-    expect(arg.rp).toEqual({ id: 'dfx.swiss', name: 'DFX Wallet' });
+    expect(arg.rp).toEqual({ id: 'passkey.wallet.dfx.swiss', name: 'DFX Wallet' });
     expect(arg.authenticatorSelection.residentKey).toBe('required');
     expect(arg.authenticatorSelection.userVerification).toBe('required');
     expect(arg.extensions.prf.eval.first).toBeInstanceOf(Uint8Array);
@@ -172,7 +172,7 @@ describe('authenticatePasskey', () => {
     await authenticatePasskey();
 
     const arg = mockPasskey.get.mock.calls[0][0];
-    expect(arg.rpId).toBe('dfx.swiss');
+    expect(arg.rpId).toBe('passkey.wallet.dfx.swiss');
     expect(arg.userVerification).toBe('required');
     expect(arg.extensions.prf.eval.first).toBeInstanceOf(Uint8Array);
   });
