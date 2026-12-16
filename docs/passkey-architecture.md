@@ -15,7 +15,7 @@ This is a **local-only, stateless** design. No server interaction, no Nostr rela
 │ 1. Passkey Creation (WebAuthn)                                      │
 │                                                                     │
 │    navigator.credentials.create({                                   │
-│      rp: { id: "dfx.swiss" },                                      │
+│      rp: { id: "passkey.wallet.dfx.swiss" },                       │
 │      extensions: { prf: { eval: { first: salt } } }                │
 │    })                                                               │
 │                                                                     │
@@ -86,15 +86,43 @@ The Breez SDK (launched March 2026) validated this approach for Bitcoin Lightnin
 ### Relying Party
 
 ```
-rpId: "dfx.swiss"
+rpId: "passkey.wallet.dfx.swiss"
 rpName: "DFX Wallet"
 ```
 
-The rpId is set to the top-level domain `dfx.swiss` (not a subdomain like `wallet.dfx.swiss`). This means:
+The rpId is the dedicated host `passkey.wallet.dfx.swiss` (constant `RP_ID` in
+`src/features/passkey/services/passkey-service.ts`), not the apex `dfx.swiss`.
 
-- Any subdomain of dfx.swiss can use the same passkey (future web app, other services)
-- The rpId can never be changed — all existing passkeys would become invalid
-- Associated Domains must be configured on `https://dfx.swiss/.well-known/`
+#### Why a dedicated host
+
+- **WebAuthn scope.** A credential created for an rpId can be requested by a web
+  origin whose host is the rpId itself or any host below it (a "registrable
+  domain suffix"). With rpId `dfx.swiss`, the apex and _every_ `*.dfx.swiss`
+  subdomain could call `navigator.credentials.get()` for the wallet passkey.
+- **The PRF output is the seed.** The wallet mnemonic is derived from the PRF
+  output with public constants (salt `SHA-256("dfx-wallet-v1")`, HKDF salt and
+  info, see above). Any page that can request the passkey with the PRF
+  extension can therefore derive the user's seed after a single biometric
+  prompt that looks like a normal DFX sign-in.
+- **Third parties on `dfx.swiss`.** Some `dfx.swiss` subdomains are run by
+  third parties or load third-party scripts. Each of them would have been able
+  to derive wallet seeds under the apex rpId.
+
+`passkey.wallet.dfx.swiss` exists only to anchor the credential. It serves the
+two association files below and **nothing else, ever**:
+
+- No web app, no API, no redirect, no analytics, no third-party script.
+- **Nothing may ever be deployed or delegated below `passkey.wallet.dfx.swiss`**
+  (no `*.passkey.wallet.dfx.swiss` host, no DNS delegation of the zone, no
+  wildcard record or certificate that a third party controls). Any such host
+  could request the passkey and derive wallet seeds.
+- Changing the rpId later invalidates every passkey created under the old one
+  (the wallets derived from them can then only be restored from the exported
+  mnemonic), so the host must stay stable.
+
+The rpId and the `webcredentials:` entry in `app.json` must name the same host;
+`test/services/passkey-rp-id-guard.test.ts` fails the build if either drifts or
+if the rpId is ever set back to `dfx.swiss`.
 
 ### User Identity
 
@@ -104,7 +132,7 @@ user.name:        "DFX Wallet"
 user.displayName: "DFX Wallet"
 ```
 
-No PII (email, phone) is used. The user sees "dfx.swiss — DFX Wallet" in their passkey manager.
+No PII (email, phone) is used. The user sees "passkey.wallet.dfx.swiss — DFX Wallet" in their passkey manager.
 
 ### Authenticator Selection
 
@@ -132,35 +160,49 @@ Devices below these versions will not see the passkey option in the UI. The seed
 
 ## Associated Domains Setup
 
-Passkeys in native apps require server-side verification files.
+Passkeys in native apps require server-side verification files. The host
+`passkey.wallet.dfx.swiss` serves exactly these two files and nothing else
+(the host is built and operated outside this repository):
+
+| Path | Platform | Content |
+|---|---|---|
+| `/.well-known/apple-app-site-association` | iOS | `webcredentials` app `Y4QBY6387T.wallet.dfx.swiss` |
+| `/.well-known/assetlinks.json` | Android | package `swiss.dfx.wallet`, relation `delegate_permission/common.get_login_creds` |
+
+Both must be served over HTTPS directly from the host with
+`Content-Type: application/json` and without redirects.
 
 ### iOS — Apple App Site Association
 
-File: `https://dfx.swiss/.well-known/apple-app-site-association`
+File: `https://passkey.wallet.dfx.swiss/.well-known/apple-app-site-association`
 
 ```json
 {
   "webcredentials": {
-    "apps": ["<TEAM_ID>.swiss.dfx.wallet"]
+    "apps": ["Y4QBY6387T.wallet.dfx.swiss"]
   }
 }
 ```
 
-- `<TEAM_ID>` is the Apple Developer Team ID from the signing certificate
-- Must be served with `Content-Type: application/json`
-- No redirects allowed — must be served directly from the domain
-- Hosted in the `DFXswiss/landing-page` repo under `.well-known/`
+- `Y4QBY6387T` is the Apple Developer Team ID (`expo.ios.appleTeamId` in
+  `app.json`), `wallet.dfx.swiss` the iOS bundle identifier
+  (`expo.ios.bundleIdentifier`)
+- The app declares the domain as
+  `webcredentials:passkey.wallet.dfx.swiss?mode=developer` in
+  `expo.ios.associatedDomains`. With that alternate mode the device fetches the
+  file directly from the host (no Apple CDN), and only development-signed
+  builds on devices with associated-domains developer mode enabled use it.
+  Apple's CDN fetches the file only once the `?mode=developer` suffix is dropped
+- Only the `webcredentials` service is listed — no `applinks`, so the host
+  never becomes a universal-link target
 
 ### Android — Asset Links
 
-File: `https://dfx.swiss/.well-known/assetlinks.json`
+File: `https://passkey.wallet.dfx.swiss/.well-known/assetlinks.json`
 
 ```json
 [{
-  "relation": [
-    "delegate_permission/common.handle_all_urls",
-    "delegate_permission/common.get_login_creds"
-  ],
+  "relation": ["delegate_permission/common.get_login_creds"],
   "target": {
     "namespace": "android_app",
     "package_name": "swiss.dfx.wallet",
@@ -169,8 +211,12 @@ File: `https://dfx.swiss/.well-known/assetlinks.json`
 }]
 ```
 
-- `<SHA256_FINGERPRINT>` is the SHA-256 of the Android signing certificate
-- Obtain via: `keytool -list -v -keystore <keystore> | grep SHA256`
+- `swiss.dfx.wallet` is the Android package (`expo.android.package`)
+- `<SHA256_FINGERPRINT>` is the SHA-256 of the app signing certificate (for
+  Play-distributed builds the Play App Signing key, plus the upload/EAS key for
+  side-loaded builds)
+- Android needs no `app.json` entry: Credential Manager (used by
+  `react-native-passkey`) checks the rpId against this file at runtime
 
 ## Storage Model
 
@@ -196,14 +242,15 @@ The mnemonic is cached locally after derivation. This means:
 | Rooted/jailbroken device | expo-secure-store readable → mnemonic exposed | Same as current seed-based model — no regression |
 | Passkey deleted without backup | Wallet funds permanently lost | Seed export available in Settings; warning shown at creation and deletion |
 | Authenticator without PRF support | Wallet creation fails | Error caught, user redirected to seed phrase flow |
-| rpId domain change | All passkeys invalid | rpId set to stable top-level domain `dfx.swiss` |
+| rpId domain change | All passkeys invalid | rpId set to the stable dedicated host `passkey.wallet.dfx.swiss` |
+| Other `dfx.swiss` web origin requests the passkey | PRF output → wallet seed derived by that page | rpId is the dedicated host `passkey.wallet.dfx.swiss`, which serves only the association files; nothing is ever deployed or delegated below it |
 | CTAP2 transport interception | PRF salt/output visible on USB/NFC | CTAP2 encrypts hmac-secret via ECDH (PIN/UV Auth Protocol) |
 
 ### PRF Security Properties
 
 - **Deterministic**: Same credential + same salt = same output, always
 - **Credential-bound**: Different credentials with the same salt produce different outputs
-- **Origin-bound**: Only `dfx.swiss` (and subdomains) can evaluate the PRF
+- **Origin-bound**: Only the app (via the association files) and web origins on `passkey.wallet.dfx.swiss` or below can evaluate the PRF — hence nothing beyond the two association files is ever served there
 - **User-verified**: Every PRF evaluation requires biometric/PIN interaction
 - **Hardware-backed**: The CredRandom key never leaves the Secure Enclave
 
