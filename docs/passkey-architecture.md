@@ -250,7 +250,7 @@ The mnemonic is cached locally after derivation. This means:
 
 - **Deterministic**: Same credential + same salt = same output, always
 - **Credential-bound**: Different credentials with the same salt produce different outputs
-- **Origin-bound**: Only the app (via the association files) and web origins on `passkey.wallet.dfx.swiss` or below can evaluate the PRF — hence nothing is ever served there
+- **Origin-bound**: Only the app (via the association files) and web origins on `passkey.wallet.dfx.swiss` or below can evaluate the PRF — hence nothing beyond the two association files is ever served there
 - **User-verified**: Every PRF evaluation requires biometric/PIN interaction
 - **Hardware-backed**: The CredRandom key never leaves the Secure Enclave
 
