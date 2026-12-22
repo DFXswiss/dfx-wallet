@@ -26,6 +26,9 @@
  */
 export const FEATURES = {
   RESTORE: process.env.EXPO_PUBLIC_ENABLE_RESTORE === 'true',
+  // Before turning this on, decide the passkey's domain (`RP_ID` in passkey-service.ts).
+  // With `dfx.swiss`, every subdomain can request the passkey the seed is derived from,
+  // and the domain cannot change once users hold funds.
   PASSKEY: process.env.EXPO_PUBLIC_ENABLE_PASSKEY === 'true',
   LEGAL: process.env.EXPO_PUBLIC_ENABLE_LEGAL === 'true',
   PIN: process.env.EXPO_PUBLIC_ENABLE_PIN === 'true',
