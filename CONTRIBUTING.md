@@ -17,7 +17,7 @@ npx expo start --android           # Android emulator
 
 | Tool        | Version            | Purpose                                  |
 | ----------- | ------------------ | ---------------------------------------- |
-| Node.js     | 22                 | Runtime                                  |
+| Node.js     | 22.12 or later     | Runtime                                  |
 | npm         | 10+                | Package manager                          |
 | Xcode       | 16                 | iOS 18 builds (macOS only)               |
 | Android SDK | API 36 (minSdk 34) | Android builds                           |
