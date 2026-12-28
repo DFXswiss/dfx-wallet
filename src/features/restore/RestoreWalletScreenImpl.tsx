@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { Stack, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useTranslation } from 'react-i18next';
 import { useWalletManager } from '@tetherto/wdk-react-native-core';
@@ -15,7 +15,7 @@ import { restoreWalletFlow } from '@/features/restore/services/restore-wallet';
 import { useScreenCaptureProtection } from '@/hooks/useScreenCaptureProtection';
 import { validateSeedPhrase, seedToWords, wordsToSeed } from '@/services/wallet';
 import { useAuthStore } from '@/store';
-import { Typography, useColors, type ThemeColors } from '@/theme';
+import { Radius, Spacing, Typography, useColors, type ThemeColors } from '@/theme';
 
 export default function RestoreWalletScreen() {
   const colors = useColors();
@@ -34,7 +34,14 @@ export default function RestoreWalletScreen() {
   const [seedPhrase, setSeedPhrase] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
+  const restoringRef = useRef(false);
   const captureProtection = useScreenCaptureProtection(true, 'restore-wallet-mnemonic');
+
+  useEffect(() => {
+    if (!isRestoring) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => subscription.remove();
+  }, [isRestoring]);
 
   const words = seedToWords(seedPhrase);
   const isValid = validateSeedPhrase(words);
@@ -62,12 +69,14 @@ export default function RestoreWalletScreen() {
     });
 
   const handleContinue = async () => {
+    if (restoringRef.current) return;
     if (!isValid) {
       setError(t('onboarding.invalidSeed'));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
 
+    restoringRef.current = true;
     setIsRestoring(true);
     setError(null);
     try {
@@ -102,17 +111,20 @@ export default function RestoreWalletScreen() {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError(t('onboarding.restoreError'));
     } finally {
+      restoringRef.current = false;
       setIsRestoring(false);
     }
   };
 
   return (
     <DfxBackgroundScreen scrollable contentStyle={styles.content} testID="restore-wallet-screen">
+      <Stack.Screen options={{ gestureEnabled: !isRestoring }} />
       <AppHeader
         title={t('onboarding.restoreWallet')}
-        onBack={() =>
-          router.canGoBack() ? router.back() : router.replace('/(onboarding)/welcome')
-        }
+        onBack={() => {
+          if (restoringRef.current) return;
+          router.canGoBack() ? router.back() : router.replace('/(onboarding)/welcome');
+        }}
         testID="restore-wallet"
       />
       <OnboardingStepIndicator current={1} />
@@ -204,10 +216,10 @@ const makeStyles = (colors: ThemeColors) =>
     },
     captureWarning: {
       backgroundColor: colors.surfaceLight,
-      borderRadius: 8,
+      borderRadius: Radius.xs,
       borderWidth: 1,
       borderColor: colors.warning,
-      padding: 12,
+      padding: Spacing.md,
     },
     captureWarningText: {
       ...Typography.bodyMedium,

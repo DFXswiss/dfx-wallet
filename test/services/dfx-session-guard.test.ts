@@ -35,12 +35,15 @@ jest.mock('@/store', () => ({
   },
 }));
 
+// eslint-disable-next-line import/first
 import {
   createDfxSessionGuard,
   isLocalSessionEndedError,
   LOCAL_SESSION_ENDED_MESSAGE,
 } from '@/features/dfx-backend/session-guard';
+// eslint-disable-next-line import/first
 import { DfxAuthFlowInvalidatedError } from '@/features/dfx-backend/services/auth-service';
+// eslint-disable-next-line import/first
 import { StorageKeys } from '@/services/storage';
 
 function deferred<T>() {
@@ -208,7 +211,7 @@ describe('createDfxSessionGuard', () => {
     expect(mockLogout).not.toHaveBeenCalled();
   });
 
-  it('assertActive without a token does not read storage or log out', async () => {
+  it('assertActive without a token does not read storage or log out when the session has ended', async () => {
     const guard = createDfxSessionGuard();
     mockGetAccessToken.mockReturnValue('existing-token');
     mockAuthState.sessionEpoch += 1;

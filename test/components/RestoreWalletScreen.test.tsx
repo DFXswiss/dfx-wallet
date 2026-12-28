@@ -1,4 +1,4 @@
-import { Alert } from 'react-native';
+import { Alert, BackHandler } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import de from '@/i18n/locales/de.json';
@@ -22,7 +22,9 @@ const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
 const mockCanGoBack = jest.fn(() => true);
+const mockScreen = jest.fn((_props: { options: { gestureEnabled: boolean } }) => null);
 jest.mock('expo-router', () => ({
+  Stack: { Screen: (props: { options: { gestureEnabled: boolean } }) => mockScreen(props) },
   useRouter: () => ({
     push: mockPush,
     back: mockBack,
@@ -173,6 +175,73 @@ describe('RestoreWalletScreen', () => {
     expect(getByText('onboarding.seedWordCount:4/12')).toBeTruthy();
   });
 
+  it('starts one restore on a double press and blocks back while restoring', async () => {
+    let resolveRestore: (value: string) => void = () => undefined;
+    mockRestoreWallet.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        resolveRestore = resolve;
+      }),
+    );
+    const { findByTestId, getByTestId } = render(<RestoreWalletScreen />);
+    await typeSeed(findByTestId, VALID_SEED);
+    act(() => {
+      fireEvent.press(getByTestId('restore-wallet-continue-button'));
+      fireEvent.press(getByTestId('restore-wallet-continue-button'));
+      fireEvent.press(getByTestId('restore-wallet-back'));
+    });
+    await waitFor(() => expect(mockRestoreWallet).toHaveBeenCalledTimes(1));
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+    await act(async () => resolveRestore('default'));
+    expect(mockRestoreWallet).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])(
+    'blocks gesture and hardware back during restoration (unmount: %s)',
+    async (unmountDuringRestore) => {
+      let resolveRestore!: (value: string) => void;
+      mockRestoreWallet.mockReturnValueOnce(
+        new Promise<string>((resolve) => {
+          resolveRestore = resolve;
+        }),
+      );
+      let backHandler: (() => boolean | null | undefined) | undefined;
+      const remove = jest.fn(() => {
+        backHandler = undefined;
+      });
+      const listener = jest
+        .spyOn(BackHandler, 'addEventListener')
+        .mockImplementation((_event, handler) => {
+          backHandler = handler;
+          return { remove };
+        });
+      const view = render(<RestoreWalletScreen />);
+      try {
+        await typeSeed(view.findByTestId, VALID_SEED);
+        expect(mockScreen).toHaveBeenLastCalledWith({ options: { gestureEnabled: true } });
+        act(() => {
+          fireEvent.press(view.getByTestId('restore-wallet-continue-button'));
+        });
+        await waitFor(() => expect(mockRestoreWallet).toHaveBeenCalledTimes(1));
+        expect(mockScreen).toHaveBeenLastCalledWith({ options: { gestureEnabled: false } });
+        expect(backHandler?.()).toBe(true);
+        if (unmountDuringRestore) view.unmount();
+        else {
+          await act(async () => resolveRestore('default'));
+          await waitFor(() =>
+            expect(mockScreen).toHaveBeenLastCalledWith({ options: { gestureEnabled: true } }),
+          );
+        }
+        expect(remove).toHaveBeenCalledTimes(1);
+        expect(backHandler).toBeUndefined();
+      } finally {
+        await act(async () => resolveRestore('default'));
+        view.unmount();
+        listener.mockRestore();
+      }
+    },
+  );
+
   it('restores from a valid seed and routes to setup-pin', async () => {
     const { findByTestId, getByTestId } = render(<RestoreWalletScreen />);
     await typeSeed(findByTestId, VALID_SEED);
@@ -225,10 +294,10 @@ describe('RestoreWalletScreen', () => {
     });
 
     expect(en.onboarding.restoreConfirmMessage).toBe(
-      'Your current wallet will be removed before the new wallet is imported. It can only be recovered with its own Seed Phrase.',
+      'Your current wallet will be removed before the new wallet is imported. You can only get it back with the backup you made for it.',
     );
     expect(de.onboarding.restoreConfirmMessage).toBe(
-      'Deine aktuelle Wallet wird entfernt, bevor die neue Wallet importiert wird. Sie kann nur mit ihrer eigenen Seed Phrase wiederhergestellt werden.',
+      'Deine aktuelle Wallet wird entfernt, bevor die neue Wallet importiert wird. Du bekommst sie nur mit der Sicherung zurück, die du für sie angelegt hast.',
     );
     expect(Alert.alert).toHaveBeenCalledWith(
       'onboarding.restoreConfirmTitle',

@@ -17,6 +17,11 @@ const mockAuthState = {
   pinHash: null as string | null,
   isAuthenticated: false,
   isOnboarded: false,
+  sessionEpoch: 0,
+  lockSession() {
+    mockAuthState.isAuthenticated = false;
+    mockAuthState.sessionEpoch += 1;
+  },
 };
 jest.mock('@/store', () => ({
   useAuthStore: Object.assign(
@@ -50,6 +55,8 @@ jest.mock('expo-haptics', () => ({
 }));
 
 import SetupPinScreen from '../../src/features/pin/SetupPinScreenImpl';
+// eslint-disable-next-line import/first
+import { PinSetupInterruptedError } from '@/store/auth';
 
 async function enterPin(getByTestId: (id: string) => unknown, digits: string) {
   for (const digit of digits) {
@@ -67,6 +74,7 @@ describe('SetupPinScreen', () => {
     mockAuthState.pinHash = null;
     mockAuthState.isAuthenticated = false;
     mockAuthState.isOnboarded = false;
+    mockAuthState.sessionEpoch = 0;
     mockWalletStatus = 'UNLOCKED';
     mockSetPin.mockResolvedValue(undefined);
     mockSetOnboarded.mockResolvedValue(undefined);
@@ -79,6 +87,26 @@ describe('SetupPinScreen', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('returns to PIN creation when the session ends before the first frame', async () => {
+    let frame: FrameRequestCallback | undefined;
+    jest.spyOn(global, 'requestAnimationFrame').mockImplementation((callback) => {
+      frame = callback;
+      return 0;
+    });
+    const { getByTestId, queryByTestId } = render(<SetupPinScreen />);
+    await enterPin(getByTestId, '123456');
+    await enterPin(getByTestId, '123456');
+    expect(frame).toBeDefined();
+    mockAuthState.lockSession();
+    await act(async () => frame?.(0));
+    expect(mockSetAuthenticated).not.toHaveBeenCalledWith(true);
+    expect(mockSetPin).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockUnlock).not.toHaveBeenCalled();
+    expect(getByTestId('setup-pin-screen')).toBeTruthy();
+    expect(queryByTestId('setup-pin-confirm-screen')).toBeNull();
   });
 
   it('shows the processing overlay while saving a confirmed PIN', async () => {
@@ -106,6 +134,29 @@ describe('SetupPinScreen', () => {
     warn.mockRestore();
   });
 
+  it('does not navigate or show a save error when PIN setup is interrupted', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockSetPin.mockRejectedValue(new PinSetupInterruptedError());
+    const { getByTestId, queryByTestId } = render(<SetupPinScreen />);
+
+    await enterPin(getByTestId, '123456');
+    await enterPin(getByTestId, '123456');
+
+    await waitFor(() => expect(queryByTestId('pin-processing-overlay')).toBeNull());
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(queryByTestId('setup-pin-error')).toBeNull();
+    expect(getByTestId('setup-pin-screen')).toBeTruthy();
+    expect(queryByTestId('setup-pin-confirm-screen')).toBeNull();
+    expect(mockSetOnboarded).not.toHaveBeenCalled();
+    expect(mockSetAuthenticated.mock.calls).toEqual([[true], [false]]);
+    expect(warn).not.toHaveBeenCalled();
+
+    await enterPin(getByTestId, '654321');
+    expect(getByTestId('setup-pin-confirm-screen')).toBeTruthy();
+    expect(mockSetPin).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('does not show the overlay for a mismatched confirmation', async () => {
     const { getByTestId, queryByTestId } = render(<SetupPinScreen />);
 
@@ -120,6 +171,7 @@ describe('SetupPinScreen', () => {
   it('unlocks before authenticating and navigating during PIN migration', async () => {
     let resolveUnlock: () => void = () => undefined;
     mockIsOnboarded = true;
+    mockAuthState.isOnboarded = true;
     mockWalletStatus = 'LOCKED';
     mockUnlock.mockImplementationOnce(
       () =>
@@ -150,6 +202,7 @@ describe('SetupPinScreen', () => {
   it('stays unauthenticated and shows the unlock error when PIN migration unlock fails', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     mockIsOnboarded = true;
+    mockAuthState.isOnboarded = true;
     mockWalletStatus = 'LOCKED';
     mockUnlock.mockImplementationOnce(async () => {
       throw new Error('wallet unavailable');
@@ -167,7 +220,39 @@ describe('SetupPinScreen', () => {
     warn.mockRestore();
   });
 
-  it('keeps fresh onboarding unlocked without an extra wallet unlock', async () => {
+  it('does not authenticate when the session locks while wallet unlock is in flight', async () => {
+    let resolveUnlock: () => void = () => undefined;
+    mockWalletStatus = 'LOCKED';
+    mockUnlock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveUnlock = resolve;
+        }),
+    );
+    const { getByTestId, queryByTestId, queryByText } = render(<SetupPinScreen />);
+
+    await enterPin(getByTestId, '123456');
+    await enterPin(getByTestId, '123456');
+
+    await waitFor(() => expect(mockUnlock).toHaveBeenCalledWith('default'));
+    mockAuthState.lockSession();
+    await act(async () => {
+      resolveUnlock();
+    });
+
+    await waitFor(() => expect(queryByTestId('pin-processing-overlay')).toBeNull());
+    expect(mockAuthState.isAuthenticated).toBe(false);
+    expect(mockSetAuthenticated).not.toHaveBeenCalledWith(true);
+    expect(mockSetPin).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(queryByTestId('setup-pin-error')).toBeNull();
+    expect(queryByText('pin.unlockFailed')).toBeNull();
+    expect(queryByText('pin.saveError')).toBeNull();
+    expect(getByTestId('setup-pin-screen')).toBeTruthy();
+    expect(queryByTestId('setup-pin-confirm-screen')).toBeNull();
+  });
+
+  it('does not unlock again when the wallet was already unlocked at mount', async () => {
     const { getByTestId, rerender } = render(<SetupPinScreen />);
     mockWalletStatus = 'LOCKED';
     rerender(<SetupPinScreen />);

@@ -27,6 +27,7 @@ export function useReauthenticate(): UseReauthenticateResult {
   const pending = useRef<PendingRequest | null>(null);
   const requestGeneration = useRef(0);
   const mounted = useRef(true);
+  const verifyingRef = useRef(false);
 
   const isLocked = lockedUntil !== null && lockedUntil > now;
   const remainingSeconds = isLocked ? Math.max(1, Math.ceil((lockedUntil - now) / 1000)) : 0;
@@ -93,7 +94,27 @@ export function useReauthenticate(): UseReauthenticateResult {
 
     void (async () => {
       const auth = useAuthStore.getState();
+      const pinIsConfigured = () => FEATURES.PIN && !!useAuthStore.getState().pinHash;
+      const lockIsActive = () => {
+        const lockedUntilNow = useAuthStore.getState().lockedUntil;
+        return lockedUntilNow !== null && lockedUntilNow > Date.now();
+      };
+      const showLockedPinModal = () => {
+        if (!pinIsConfigured()) {
+          finish(requestId, false);
+          return;
+        }
+        setNow(Date.now());
+        setError(null);
+        setModalVisible(true);
+      };
+
       if (FEATURES.BIOMETRIC && biometricEnabled) {
+        if (lockIsActive()) {
+          showLockedPinModal();
+          return;
+        }
+        const sessionEpoch = useAuthStore.getState().sessionEpoch;
         let authenticated = false;
         try {
           authenticated = await auth.authenticateBiometric({
@@ -104,11 +125,20 @@ export function useReauthenticate(): UseReauthenticateResult {
           authenticated = false;
         }
         if (!isCurrentRequest(requestId)) return;
+        const currentSession = useAuthStore.getState();
+        if (currentSession.sessionEpoch !== sessionEpoch || !currentSession.isAuthenticated) {
+          finish(requestId, false);
+          return;
+        }
+        if (authenticated && lockIsActive()) {
+          showLockedPinModal();
+          return;
+        }
         if (authenticated) {
           finish(requestId, true);
           return;
         }
-        if (!FEATURES.PIN || !useAuthStore.getState().pinHash) {
+        if (!pinIsConfigured()) {
           finish(requestId, false);
           return;
         }
@@ -128,40 +158,51 @@ export function useReauthenticate(): UseReauthenticateResult {
   const submitPin = useCallback(
     async (pin: string) => {
       const currentRequest = pending.current;
-      if (verifying || !currentRequest) return;
+      if (verifyingRef.current || !currentRequest) return;
+      verifyingRef.current = true;
       const requestId = currentRequest.id;
       const auth = useAuthStore.getState();
-      if (auth.lockedUntil && auth.lockedUntil > Date.now()) {
-        setNow(Date.now());
-        return;
-      }
-
-      setVerifying(true);
-      setError(null);
-      let valid = false;
+      const sessionEpoch = auth.sessionEpoch;
       try {
-        valid = await auth.verifyPin(pin);
-      } catch {
-        valid = false;
-      }
-      if (!isCurrentRequest(requestId)) return;
-      setVerifying(false);
-      if (valid) {
-        finish(requestId, true);
-        return;
-      }
+        if (auth.lockedUntil && auth.lockedUntil > Date.now()) {
+          setNow(Date.now());
+          return;
+        }
 
-      const nextState = useAuthStore.getState();
-      setNow(Date.now());
-      if (nextState.lockedUntil && nextState.lockedUntil > Date.now()) return;
-      const attemptsLeft = Math.max(0, FIRST_LOCKOUT_ATTEMPT - nextState.failedAttempts);
-      setError(
-        attemptsLeft > 0
-          ? t('pin.incorrectAttemptsLeft', { count: attemptsLeft })
-          : t('pin.incorrect'),
-      );
+        setVerifying(true);
+        setError(null);
+        let valid = false;
+        try {
+          valid = await auth.verifyPin(pin);
+        } catch {
+          valid = false;
+        }
+        if (!isCurrentRequest(requestId)) return;
+        const currentSession = useAuthStore.getState();
+        if (currentSession.sessionEpoch !== sessionEpoch || !currentSession.isAuthenticated) {
+          finish(requestId, false);
+          return;
+        }
+        setVerifying(false);
+        if (valid) {
+          finish(requestId, true);
+          return;
+        }
+
+        const nextState = useAuthStore.getState();
+        setNow(Date.now());
+        if (nextState.lockedUntil && nextState.lockedUntil > Date.now()) return;
+        const attemptsLeft = Math.max(0, FIRST_LOCKOUT_ATTEMPT - nextState.failedAttempts);
+        setError(
+          attemptsLeft > 0
+            ? t('pin.incorrectAttemptsLeft', { count: attemptsLeft })
+            : t('pin.incorrect'),
+        );
+      } finally {
+        verifyingRef.current = false;
+      }
     },
-    [finish, isCurrentRequest, t, verifying],
+    [finish, isCurrentRequest, t],
   );
 
   const modalProps = useMemo<ReauthPinModalProps>(
