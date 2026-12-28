@@ -161,6 +161,12 @@
     "sodium-native": "$sodium-native",
     "bare-node-runtime": "$bare-node-runtime",
     "bitcoinjs-lib": "7.0.5",
+    "@bitcoinerlab/descriptors-core": {
+      "@noble/curves": "1.9.7",
+      "@scure/base": "1.2.6",
+      "@scure/bip32": "1.7.0",
+      "@scure/btc-signer": "1.8.1"
+    },
     "@xmldom/xmldom": "^0.8.15",
     "uuid": "^14.0.0",
     "axios": "^1.20.0",
