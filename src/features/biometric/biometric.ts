@@ -8,13 +8,18 @@ export type BiometricPromptOptions = {
 };
 
 /**
- * Check if biometric authentication is available on the device.
+ * Check if biometric authentication is available on the device. Weak-only
+ * biometrics (Android, for example 2D face unlock) count as unavailable,
+ * because the prompt below requires strong ones and would always fail.
  */
 export async function isBiometricAvailable(): Promise<boolean> {
   try {
     const compatible = await LocalAuthentication.hasHardwareAsync();
     if (!compatible) return false;
-    return await LocalAuthentication.isEnrolledAsync();
+    const enrolled = await LocalAuthentication.isEnrolledAsync();
+    if (!enrolled) return false;
+    const level = await LocalAuthentication.getEnrolledLevelAsync();
+    return level !== LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK;
   } catch {
     return false;
   }

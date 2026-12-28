@@ -28,6 +28,8 @@ We design against, in increasing capability:
 2. **Targeted attacker with the phone** — has the locked phone and time.
    Defeated by full-device encryption (OS responsibility) + brute-force
    resistance on the PIN (hash + persistent backoff without wipe).
+   Backoff and auto-lock use the device clock, so an attacker who can change
+   the system time on the unlocked phone can shorten a lockout.
 3. **Malicious app on the same device** — installed by user, no root.
    Defeated by Keychain/Keystore isolation, no clear-text storage, deep-link
    validation, no broadcast-leakable intents.

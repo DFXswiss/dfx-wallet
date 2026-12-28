@@ -72,6 +72,7 @@ export default function SetupPinScreen() {
       router.replace(getPostPinDestination(isOnboarded, FEATURES.LEGAL).route);
       return;
     }
+    let pinSaved = false;
     try {
       setProcessing(true);
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -101,6 +102,7 @@ export default function SetupPinScreen() {
       setAuthenticated(true);
       try {
         await setPin(pinValue);
+        pinSaved = true;
       } catch (err) {
         if (!(err instanceof PinSetupInterruptedError)) throw err;
         resetInterruptedSetup();
@@ -116,6 +118,13 @@ export default function SetupPinScreen() {
     } catch (err) {
       setAuthenticated(false);
       setProcessing(false);
+      if (pinSaved) {
+        // Only finishing onboarding failed. The PIN is stored, so asking for a
+        // new one would mislead; the unlock screen retries the missing step.
+        console.warn('setup-pin: failed to finish onboarding', err);
+        router.replace('/(pin)/verify');
+        return;
+      }
       console.warn('setup-pin: failed to persist PIN', err);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError('save');

@@ -481,6 +481,35 @@ describe('VerifyPinScreen', () => {
     await act(async () => resolveUnlock());
   });
 
+  it('disables the legacy submit while biometric wallet unlock is pending', async () => {
+    mockAuthState.pinHash = 'abcdef';
+    mockAuthState.biometricEnabled = true;
+    mockAuthenticateBiometric.mockResolvedValueOnce(false).mockResolvedValue(true);
+    let resolveUnlock: () => void = () => undefined;
+    mockUnlock.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveUnlock = resolve;
+        }),
+    );
+    const { getByTestId } = render(<VerifyPinScreen />);
+    await waitFor(() => expect(mockAuthenticateBiometric).toHaveBeenCalledTimes(1));
+    await enterPin(getByTestId, '1234');
+    expect(getByTestId('verify-pin-submit').props.accessibilityState?.disabled).toBeFalsy();
+
+    await act(async () => {
+      fireEvent.press(getByTestId('verify-pin-biometric-button'));
+    });
+    await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
+    expect(getByTestId('verify-pin-submit').props.accessibilityState?.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.press(getByTestId('verify-pin-submit'));
+    });
+
+    expect(mockVerifyPin).not.toHaveBeenCalled();
+    await act(async () => resolveUnlock());
+  });
+
   it('does not authenticate if a PIN lock starts while onboarding is saved', async () => {
     mockFeatures.LEGAL = false;
     mockAuthState.isOnboarded = false;

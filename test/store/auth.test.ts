@@ -470,6 +470,23 @@ describe('useAuthStore', () => {
       now.mockRestore();
     });
 
+    // Red mutation: let a rejected counter removal escape from verifyPin.
+    it('accepts the correct PIN when clearing the persisted counters fails', async () => {
+      deleteItemMock.mockImplementation(async (key: string) => {
+        if (key === 'pinFailedAttempts' || key === 'pinLockedUntil') {
+          throw new Error('keychain remove failed');
+        }
+      });
+      useAuthStore.setState({ pinHash: 'stored-hash', failedAttempts: 4, lockedUntil: null });
+      verifyPinHashMock.mockImplementationOnce(async () => true);
+
+      await expect(useAuthStore.getState().verifyPin('123456')).resolves.toBe(true);
+
+      expect(deleteItemMock).toHaveBeenCalledWith('pinFailedAttempts');
+      expect(deleteItemMock).toHaveBeenCalledWith('pinLockedUntil');
+      expect(useAuthStore.getState()).toMatchObject({ failedAttempts: 0, lockedUntil: null });
+    });
+
     // Red mutation: persist the counter only after PIN hashing completes.
     it('rehydrates an attempt persisted before PIN verification crashes', async () => {
       const persisted: Record<string, string> = { pinHash: 'stored-hash' };
@@ -1126,6 +1143,67 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().sessionEpoch).toBe(previousSessionEpoch + 1);
       finishAccountsRemoval();
       await reset;
+    });
+
+    // Red mutation: write the PIN outside the queue reset runs in.
+    it('keeps a PIN that is set while a reset is still cleaning up', async () => {
+      const persisted: Record<string, string> = { pinHash: 'old-hash' };
+      let finishAccountsRemoval!: () => void;
+      const accountsRemoval = new Promise<void>((resolve) => {
+        finishAccountsRemoval = resolve;
+      });
+      setItemMock.mockImplementation(async (key: string, value: string) => {
+        persisted[key] = value;
+      });
+      getItemMock.mockImplementation(async (key: string) => persisted[key] ?? null);
+      deleteItemMock.mockImplementation(async (key: string) => {
+        if (key === 'accounts') await accountsRemoval;
+        delete persisted[key];
+      });
+      hashPinMock.mockImplementationOnce(async () => 'new-hash');
+
+      const reset = useAuthStore.getState().reset();
+      await waitFor(() => expect(persisted.pinHash).toBeUndefined());
+      const setup = useAuthStore.getState().setPin('123456');
+      await waitFor(() => expect(hashPinMock).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(persisted.pinHash).toBeUndefined();
+
+      finishAccountsRemoval();
+      await Promise.all([reset, setup]);
+
+      expect(persisted.pinHash).toBe('new-hash');
+      expect(useAuthStore.getState().pinHash).toBe('new-hash');
+    });
+
+    // Red mutation: let reset clean up without waiting for a PIN write in flight.
+    it('leaves no PIN behind when it starts while a PIN is being saved', async () => {
+      const persisted: Record<string, string> = {};
+      let releaseWrite!: () => void;
+      setItemMock.mockImplementation(async (key: string, value: string) => {
+        await new Promise<void>((resolve) => {
+          releaseWrite = resolve;
+        });
+        persisted[key] = value;
+      });
+      getItemMock.mockImplementation(async (key: string) => persisted[key] ?? null);
+      deleteItemMock.mockImplementation(async (key: string) => {
+        delete persisted[key];
+      });
+
+      const setup = useAuthStore.getState().setPin('123456');
+      const interrupted = expect(setup).rejects.toBeInstanceOf(PinSetupInterruptedError);
+      await waitFor(() => expect(setItemMock).toHaveBeenCalledTimes(1));
+      const reset = useAuthStore.getState().reset();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(deleteItemMock).not.toHaveBeenCalled();
+
+      releaseWrite();
+      await interrupted;
+      await reset;
+
+      expect(persisted.pinHash).toBeUndefined();
+      expect(useAuthStore.getState().pinHash).toBeNull();
     });
 
     it('removes all secure-storage keys and clears state', async () => {

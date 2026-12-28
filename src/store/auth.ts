@@ -110,7 +110,33 @@ export function getPostPinDestination(
 }
 
 const BIOMETRIC_KEY = 'biometricEnabled';
-let pinFailurePersistence = Promise.resolve();
+
+/**
+ * PIN verification, PIN setup and reset write the same storage keys. They run
+ * one after another, so a PIN saved while a reset is still cleaning up is not
+ * removed by it, and a reset never leaves a PIN of an earlier setup behind.
+ */
+let pinStorageQueue: Promise<void> = Promise.resolve();
+
+function enqueuePinStorage<T>(task: () => Promise<T>): Promise<T> {
+  const run = pinStorageQueue.then(task);
+  pinStorageQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/**
+ * Best effort: a counter that cannot be removed only makes the next start
+ * stricter, so it must not turn a correct or new PIN into a failure.
+ */
+async function clearPinFailureCounters(): Promise<void> {
+  await Promise.allSettled([
+    secureStorage.remove(StorageKeys.PIN_FAILED_ATTEMPTS),
+    secureStorage.remove(StorageKeys.PIN_LOCKED_UNTIL),
+  ]);
+}
 
 const RESET_VERIFICATION_KEYS = [
   StorageKeys.IS_ONBOARDED,
@@ -237,28 +263,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const { pinHash, isAuthenticated, sessionEpoch } = get();
     if (pinHash && !isAuthenticated) throw new PinOverwriteNotAllowedError();
     const hash = await hashPin(pin);
-    if (get().sessionEpoch !== sessionEpoch) throw new PinSetupInterruptedError();
-    await secureStorage.set(StorageKeys.PIN_HASH, hash);
-    if (get().sessionEpoch === sessionEpoch) {
-      await Promise.allSettled([
-        secureStorage.remove(StorageKeys.PIN_FAILED_ATTEMPTS),
-        secureStorage.remove(StorageKeys.PIN_LOCKED_UNTIL),
-      ]);
-    }
-    if (get().sessionEpoch !== sessionEpoch) {
-      try {
-        if (pinHash) {
-          await secureStorage.set(StorageKeys.PIN_HASH, pinHash);
-        } else {
-          await secureStorage.remove(StorageKeys.PIN_HASH);
+    return enqueuePinStorage(async () => {
+      const { pinHash: previousHash, sessionEpoch: currentEpoch } = get();
+      if (currentEpoch !== sessionEpoch) throw new PinSetupInterruptedError();
+      await secureStorage.set(StorageKeys.PIN_HASH, hash);
+      if (get().sessionEpoch === sessionEpoch) await clearPinFailureCounters();
+      if (get().sessionEpoch !== sessionEpoch) {
+        try {
+          if (previousHash) {
+            await secureStorage.set(StorageKeys.PIN_HASH, previousHash);
+          } else {
+            await secureStorage.remove(StorageKeys.PIN_HASH);
+          }
+        } catch {
+          // The setup is already being reported as not saved. Keep a failed
+          // rollback inside this function.
         }
-      } catch {
-        // The setup is already being reported as not saved. Keep a failed
-        // rollback inside this function.
+        throw new PinSetupInterruptedError();
       }
-      throw new PinSetupInterruptedError();
-    }
-    set({ pinHash: hash, failedAttempts: 0, lockedUntil: null });
+      set({ pinHash: hash, failedAttempts: 0, lockedUntil: null });
+    });
   },
 
   verifyPin: async (pin) => {
@@ -273,7 +297,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return state.sessionEpoch === capturedEpoch && state.pinHash === capturedHash;
     };
 
-    const verification = pinFailurePersistence.then(async () => {
+    return enqueuePinStorage(async () => {
       if (!sessionStillOwnsPin()) return false;
       const { lockedUntil: currentLockedUntil } = get();
       if (currentLockedUntil && currentLockedUntil > Date.now()) return false;
@@ -301,10 +325,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // A replaced or cleared hash keeps the previous early return.
         if (get().pinHash === capturedHash) {
           if (ok) {
-            await Promise.all([
-              secureStorage.remove(StorageKeys.PIN_FAILED_ATTEMPTS),
-              secureStorage.remove(StorageKeys.PIN_LOCKED_UNTIL),
-            ]);
+            await clearPinFailureCounters();
             set({ failedAttempts: 0, lockedUntil: null });
           } else {
             set({ failedAttempts: nextAttempts, lockedUntil: nextLockedUntil });
@@ -318,10 +339,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       if (!sessionStillOwnsPin()) return false;
-      await Promise.all([
-        secureStorage.remove(StorageKeys.PIN_FAILED_ATTEMPTS),
-        secureStorage.remove(StorageKeys.PIN_LOCKED_UNTIL),
-      ]);
+      await clearPinFailureCounters();
       if (!sessionStillOwnsPin()) return false;
       set({ failedAttempts: 0, lockedUntil: null });
       if (needsPinRehash(capturedHash)) {
@@ -339,11 +357,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       return true;
     });
-    pinFailurePersistence = verification.then(
-      () => undefined,
-      () => undefined,
-    );
-    return verification;
   },
 
   authenticateBiometric: async (options) => {
@@ -365,120 +378,123 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ biometricEnabled: enabled });
   },
 
-  reset: async () => {
+  reset: () => {
     set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
-    await pinFailurePersistence;
-    const cleanupTasks: ResetCleanupTask[] = [
-      { cleanup: () => secureStorage.remove(StorageKeys.ACCOUNTS) },
-      { cleanup: () => secureStorage.remove(StorageKeys.DFX_LINKED_CHAINS) },
-      {
-        cleanup: () => secureStorage.remove(StorageKeys.PIN_HASH),
-        verificationKey: StorageKeys.PIN_HASH,
-      },
-      {
-        cleanup: () => secureStorage.remove(StorageKeys.IS_ONBOARDED),
-        verificationKey: StorageKeys.IS_ONBOARDED,
-      },
-      {
-        cleanup: () => secureStorage.remove(StorageKeys.ENCRYPTED_SEED),
-        verificationKey: StorageKeys.ENCRYPTED_SEED,
-      },
-      {
-        cleanup: () => secureStorage.remove(StorageKeys.DFX_AUTH_TOKEN),
-        verificationKey: StorageKeys.DFX_AUTH_TOKEN,
-      },
-      {
-        cleanup: () => secureStorage.remove(StorageKeys.WALLET_ORIGIN),
-        verificationKey: StorageKeys.WALLET_ORIGIN,
-      },
-      {
-        cleanup: () => secureStorage.remove(StorageKeys.PASSKEY_CREDENTIAL_ID),
-        verificationKey: StorageKeys.PASSKEY_CREDENTIAL_ID,
-      },
-      {
-        cleanup: () => secureStorage.remove(StorageKeys.PASSKEY_DERIVATION_VERSION),
-        verificationKey: StorageKeys.PASSKEY_DERIVATION_VERSION,
-      },
-      {
-        cleanup: () => secureStorage.remove(StorageKeys.PIN_FAILED_ATTEMPTS),
-        verificationKey: StorageKeys.PIN_FAILED_ATTEMPTS,
-      },
-      {
-        cleanup: () => secureStorage.remove(StorageKeys.PIN_LOCKED_UNTIL),
-        verificationKey: StorageKeys.PIN_LOCKED_UNTIL,
-      },
-      { cleanup: () => secureStorage.remove(StorageKeys.WALLET_TYPE) },
-      { cleanup: () => secureStorage.remove(BIOMETRIC_KEY) },
-    ];
-    if (dfxModule) {
-      cleanupTasks.push(
-        { cleanup: () => dfxModule.dfxApi.clearAuthToken() },
-        { cleanup: () => dfxModule.dfxAuthService.adoptStoredToken(null) },
-      );
-    }
-
-    const failures: unknown[] = [];
-    try {
-      const results = await Promise.all(
-        cleanupTasks.map(async (task) => {
-          try {
-            await task.cleanup();
-            return { status: 'fulfilled' as const, task };
-          } catch (reason) {
-            return { status: 'rejected' as const, task, reason };
-          }
-        }),
-      );
-      const criticalRemovalFailures = new Map<(typeof RESET_VERIFICATION_KEYS)[number], unknown>();
-      results.forEach((result) => {
-        if (result.status !== 'rejected') return;
-        const verificationKey = result.task.verificationKey;
-        if (verificationKey) {
-          criticalRemovalFailures.set(verificationKey, result.reason);
-        } else {
-          failures.push(result.reason);
-        }
-      });
-
-      const verificationResults = await Promise.all(
-        RESET_VERIFICATION_KEYS.map(async (key) => {
-          try {
-            const storedValue = await secureStorage.get(key);
-            if (storedValue !== null) {
-              await secureStorage.remove(key);
-              if ((await secureStorage.get(key)) !== null) {
-                throw new Error(`Secure storage key remained after reset: ${key}`);
-              }
-            }
-            return { key, status: 'fulfilled' as const };
-          } catch (reason) {
-            return { key, status: 'rejected' as const, reason };
-          }
-        }),
-      );
-      verificationResults.forEach((result) => {
-        if (result.status !== 'rejected') return;
-        const verificationKey = result.key;
-        if (criticalRemovalFailures.has(verificationKey)) {
-          failures.push(criticalRemovalFailures.get(verificationKey));
-        }
-        failures.push(result.reason);
-      });
-    } finally {
-      set({
-        isOnboarded: false,
-        isAuthenticated: false,
-        isDfxAuthenticated: false,
-        biometricEnabled: false,
-        pinHash: null,
-        failedAttempts: 0,
-        lockedUntil: null,
-        hydrateError: null,
-      });
-    }
-
-    if (failures.length > 0) {
-      throw new AggregateError(failures, 'Failed to clear all wallet access data');
-    }
+    return enqueuePinStorage(clearWalletAccessData);
   },
 }));
+
+async function clearWalletAccessData(): Promise<void> {
+  const cleanupTasks: ResetCleanupTask[] = [
+    { cleanup: () => secureStorage.remove(StorageKeys.ACCOUNTS) },
+    { cleanup: () => secureStorage.remove(StorageKeys.DFX_LINKED_CHAINS) },
+    {
+      cleanup: () => secureStorage.remove(StorageKeys.PIN_HASH),
+      verificationKey: StorageKeys.PIN_HASH,
+    },
+    {
+      cleanup: () => secureStorage.remove(StorageKeys.IS_ONBOARDED),
+      verificationKey: StorageKeys.IS_ONBOARDED,
+    },
+    {
+      cleanup: () => secureStorage.remove(StorageKeys.ENCRYPTED_SEED),
+      verificationKey: StorageKeys.ENCRYPTED_SEED,
+    },
+    {
+      cleanup: () => secureStorage.remove(StorageKeys.DFX_AUTH_TOKEN),
+      verificationKey: StorageKeys.DFX_AUTH_TOKEN,
+    },
+    {
+      cleanup: () => secureStorage.remove(StorageKeys.WALLET_ORIGIN),
+      verificationKey: StorageKeys.WALLET_ORIGIN,
+    },
+    {
+      cleanup: () => secureStorage.remove(StorageKeys.PASSKEY_CREDENTIAL_ID),
+      verificationKey: StorageKeys.PASSKEY_CREDENTIAL_ID,
+    },
+    {
+      cleanup: () => secureStorage.remove(StorageKeys.PASSKEY_DERIVATION_VERSION),
+      verificationKey: StorageKeys.PASSKEY_DERIVATION_VERSION,
+    },
+    {
+      cleanup: () => secureStorage.remove(StorageKeys.PIN_FAILED_ATTEMPTS),
+      verificationKey: StorageKeys.PIN_FAILED_ATTEMPTS,
+    },
+    {
+      cleanup: () => secureStorage.remove(StorageKeys.PIN_LOCKED_UNTIL),
+      verificationKey: StorageKeys.PIN_LOCKED_UNTIL,
+    },
+    { cleanup: () => secureStorage.remove(StorageKeys.WALLET_TYPE) },
+    { cleanup: () => secureStorage.remove(BIOMETRIC_KEY) },
+  ];
+  if (dfxModule) {
+    cleanupTasks.push(
+      { cleanup: () => dfxModule.dfxApi.clearAuthToken() },
+      { cleanup: () => dfxModule.dfxAuthService.adoptStoredToken(null) },
+    );
+  }
+
+  const failures: unknown[] = [];
+  try {
+    const results = await Promise.all(
+      cleanupTasks.map(async (task) => {
+        try {
+          await task.cleanup();
+          return { status: 'fulfilled' as const, task };
+        } catch (reason) {
+          return { status: 'rejected' as const, task, reason };
+        }
+      }),
+    );
+    const criticalRemovalFailures = new Map<(typeof RESET_VERIFICATION_KEYS)[number], unknown>();
+    results.forEach((result) => {
+      if (result.status !== 'rejected') return;
+      const verificationKey = result.task.verificationKey;
+      if (verificationKey) {
+        criticalRemovalFailures.set(verificationKey, result.reason);
+      } else {
+        failures.push(result.reason);
+      }
+    });
+
+    const verificationResults = await Promise.all(
+      RESET_VERIFICATION_KEYS.map(async (key) => {
+        try {
+          const storedValue = await secureStorage.get(key);
+          if (storedValue !== null) {
+            await secureStorage.remove(key);
+            if ((await secureStorage.get(key)) !== null) {
+              throw new Error(`Secure storage key remained after reset: ${key}`);
+            }
+          }
+          return { key, status: 'fulfilled' as const };
+        } catch (reason) {
+          return { key, status: 'rejected' as const, reason };
+        }
+      }),
+    );
+    verificationResults.forEach((result) => {
+      if (result.status !== 'rejected') return;
+      const verificationKey = result.key;
+      if (criticalRemovalFailures.has(verificationKey)) {
+        failures.push(criticalRemovalFailures.get(verificationKey));
+      }
+      failures.push(result.reason);
+    });
+  } finally {
+    useAuthStore.setState({
+      isOnboarded: false,
+      isAuthenticated: false,
+      isDfxAuthenticated: false,
+      biometricEnabled: false,
+      pinHash: null,
+      failedAttempts: 0,
+      lockedUntil: null,
+      hydrateError: null,
+    });
+  }
+
+  if (failures.length > 0) {
+    throw new AggregateError(failures, 'Failed to clear all wallet access data');
+  }
+}
