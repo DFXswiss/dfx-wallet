@@ -389,6 +389,7 @@ describe('BuyTradeAdapter — linkChainToDfx (linkChain gate recovery)', () => {
     expect(mockLinkAddress).toHaveBeenCalledWith('bc1q-wallet-address', expect.any(Function), {
       wallet: 'DFX Wallet',
       blockchain: 'Bitcoin',
+      assertActive: expect.any(Function),
     });
     expect(mockSecureStorageSet).toHaveBeenCalledWith('dfx-auth-token', 'new-token');
     expect(mockMarkChainLinked).toHaveBeenCalledWith('bitcoin');
@@ -415,7 +416,7 @@ describe('BuyTradeAdapter — linkChainToDfx (linkChain gate recovery)', () => {
     expect(mockLoginAsAddressOwner).toHaveBeenCalledWith(
       'bc1q-wallet-address',
       expect.any(Function),
-      { wallet: 'DFX Wallet', blockchain: 'Bitcoin' },
+      { wallet: 'DFX Wallet', blockchain: 'Bitcoin', assertActive: expect.any(Function) },
     );
     expect(mockSecureStorageSet).toHaveBeenCalledWith('dfx-auth-token', 'owner-token');
     expect(mockSecureStorageRemove).toHaveBeenCalledWith('dfx-linked-chains');
