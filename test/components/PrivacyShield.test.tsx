@@ -29,6 +29,22 @@ function setPlatform(os: 'ios' | 'android'): () => void {
   };
 }
 
+function setCurrentAppState(state: AppStateStatus): () => void {
+  const original = AppState.currentState;
+  Object.defineProperty(AppState, 'currentState', {
+    configurable: true,
+    writable: true,
+    value: state,
+  });
+  return () => {
+    Object.defineProperty(AppState, 'currentState', {
+      configurable: true,
+      writable: true,
+      value: original,
+    });
+  };
+}
+
 async function flush(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
@@ -79,6 +95,32 @@ describe('PrivacyShield', () => {
     act(() => listener?.('active'));
     expect(queryByTestId('privacy-shield', { includeHiddenElements: true })).toBeNull();
   });
+
+  it.each([
+    ['inactive', 'active', false],
+    ['active', 'background', true],
+  ] as const)(
+    'follows a change from %s to %s between the first render and the subscription',
+    (atRender, atSubscription, covered) => {
+      const restore = setCurrentAppState(atRender);
+      jest.spyOn(AppState, 'addEventListener').mockImplementation(() => {
+        // The change is over before the listener exists, so no event follows.
+        setCurrentAppState(atSubscription);
+        return { remove };
+      });
+      try {
+        const { queryByTestId } = render(
+          <ThemeProvider>
+            <PrivacyShield />
+          </ThemeProvider>,
+        );
+        const shield = queryByTestId('privacy-shield', { includeHiddenElements: true });
+        expect(shield !== null).toBe(covered);
+      } finally {
+        restore();
+      }
+    },
+  );
 
   it('removes its AppState listener on unmount', () => {
     const { unmount } = render(

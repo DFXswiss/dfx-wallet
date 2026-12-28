@@ -3,7 +3,17 @@ import { act, render, waitFor } from '@testing-library/react-native';
 
 jest.mock('expo-router', () => {
   const push = jest.fn();
-  return { useRouter: () => ({ push }), __spies: { push } };
+  let root = {};
+  return {
+    useNavigationContainerRef: () => root,
+    useRouter: () => ({ push }),
+    __spies: {
+      push,
+      startNewRoot: () => {
+        root = {};
+      },
+    },
+  };
 });
 
 jest.mock('expo-linking', () => {
@@ -30,31 +40,24 @@ jest.mock('expo-linking', () => {
   };
 });
 
-const routerMock = jest.requireMock('expo-router') as { __spies: { push: jest.Mock } };
-const linkingMock = jest.requireMock('expo-linking') as {
-  __spies: {
-    emit: (url: string) => void;
-    getInitialURL: jest.Mock;
-    parse: jest.Mock;
-    remove: jest.Mock;
-  };
-};
-const routerSpies = routerMock.__spies;
-const linkingSpies = linkingMock.__spies;
+// eslint-disable-next-line import/first
+import { useDeepLink } from '@/features/deep-link/useDeepLinkImpl';
 
-type DeepLinkModule = typeof import('@/features/deep-link/useDeepLinkImpl');
-const HOOK_PATH = '@/features/deep-link/useDeepLinkImpl';
-let useDeepLink: () => void;
-
-/** The hook handles the launch link once per process; a fresh module stands for a new process. */
-function startNewProcess() {
-  jest.isolateModules(() => {
-    jest.doMock('react', () => React);
-    jest.doMock('expo-router', () => routerMock);
-    jest.doMock('expo-linking', () => linkingMock);
-    useDeepLink = jest.requireActual<DeepLinkModule>(HOOK_PATH).useDeepLink;
-  });
-}
+const routerSpies = (
+  jest.requireMock('expo-router') as {
+    __spies: { push: jest.Mock; startNewRoot: () => void };
+  }
+).__spies;
+const linkingSpies = (
+  jest.requireMock('expo-linking') as {
+    __spies: {
+      emit: (url: string) => void;
+      getInitialURL: jest.Mock;
+      parse: jest.Mock;
+      remove: jest.Mock;
+    };
+  }
+).__spies;
 
 function DeepLinkHarness() {
   useDeepLink();
@@ -68,7 +71,7 @@ describe('useDeepLink', () => {
     linkingSpies.getInitialURL.mockResolvedValue(null);
     linkingSpies.parse.mockReset();
     linkingSpies.remove.mockReset();
-    startNewProcess();
+    routerSpies.startNewRoot();
   });
 
   it('uses the parsed hostname for dfxwallet://buy links', () => {
@@ -125,6 +128,19 @@ describe('useDeepLink', () => {
     // The same link opened again by the user still works.
     act(() => linkingSpies.emit('dfxwallet://send'));
     expect(routerSpies.push).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the link that starts a new Android activity in the same JavaScript context', async () => {
+    linkingSpies.getInitialURL.mockResolvedValue('dfxwallet://send');
+    linkingSpies.parse.mockReturnValue({ hostname: 'send', path: null, queryParams: null });
+    const first = render(<DeepLinkHarness />);
+    await waitFor(() => expect(routerSpies.push).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    // The same link again: only the new root tells it apart from a replay.
+    routerSpies.startNewRoot();
+    render(<DeepLinkHarness />);
+    await waitFor(() => expect(routerSpies.push).toHaveBeenCalledTimes(2));
   });
 
   it('tries the launch link again when reading it failed', async () => {

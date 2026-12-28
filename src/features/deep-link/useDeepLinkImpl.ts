@@ -1,13 +1,17 @@
 import { useEffect } from 'react';
-import { useRouter } from 'expo-router';
+import { useNavigationContainerRef, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
 
 /**
- * The system keeps returning the URL that started the app for as long as the
- * process lives, and the auto-lock unmounts the layout that uses this hook.
- * Handled once per process, so unlocking does not open that link again.
+ * The app root whose launch link was handled.
+ *
+ * The system keeps returning the link that started the app, and the auto-lock
+ * unmounts the layout that uses this hook but not the root. One link per root
+ * keeps unlocking from opening it again. It is not one per process: when Android
+ * has destroyed the activity, a link starts a new one with a new root in the same
+ * JavaScript context and arrives only as its initial URL, never as an event.
  */
-let initialUrlHandled = false;
+let launchLinkHandledFor: object | null = null;
 
 /**
  * Handle deep links: dfxwallet://buy, dfxwallet://receive, etc.
@@ -22,6 +26,7 @@ let initialUrlHandled = false;
  */
 export function useDeepLink() {
   const router = useRouter();
+  const root = useNavigationContainerRef();
 
   useEffect(() => {
     const handleUrl = (event: { url: string }) => {
@@ -54,11 +59,11 @@ export function useDeepLink() {
 
     // Handle initial URL (app opened via deep link).
     // .catch keeps a rejection from getInitialURL out of the unhandled queue.
-    if (!initialUrlHandled) {
+    if (launchLinkHandledFor !== root) {
       Linking.getInitialURL()
         .then((url) => {
-          if (initialUrlHandled) return;
-          initialUrlHandled = true;
+          if (launchLinkHandledFor === root) return;
+          launchLinkHandledFor = root;
           if (url) handleUrl({ url });
         })
         .catch((err: unknown) => {
@@ -67,5 +72,5 @@ export function useDeepLink() {
     }
 
     return () => subscription.remove();
-  }, [router]);
+  }, [root, router]);
 }
