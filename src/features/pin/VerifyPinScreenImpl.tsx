@@ -96,7 +96,7 @@ export default function VerifyPinScreen() {
 
   const tryBiometric = useCallback(async () => {
     if (lockedUntil !== null && lockedUntil > Date.now()) return;
-    if (biometricInFlightRef.current) return;
+    if (unlockedRef.current || processing || biometricInFlightRef.current) return;
     biometricInFlightRef.current = true;
     const capturedEpoch = useAuthStore.getState().sessionEpoch;
     setBiometricInFlight(true);
@@ -141,18 +141,18 @@ export default function VerifyPinScreen() {
     cancelStaleUnlock,
     finishAuthentication,
     lockedUntil,
+    processing,
     t,
     unlockWallet,
   ]);
 
   useEffect(() => {
-    if (biometricEnabled && !(lockedUntil !== null && lockedUntil > Date.now())) {
-      void tryBiometric();
-    }
-    // The lock timestamp does not change when the window merely expires, so
-    // this does not prompt again on its own once the lockout ends.
+    if (biometricEnabled) void tryBiometric();
+    // Prompts on its own only when the screen opens. `lockedUntil` is left out
+    // on purpose: a correct PIN clears it while that PIN is still unlocking the
+    // wallet, and a prompt must not appear on top of that.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [biometricEnabled, lockedUntil]);
+  }, [biometricEnabled]);
 
   const handleDigit = (digit: string) => {
     if (unlockedRef.current || biometricInFlightRef.current || processing || isLocked) return;

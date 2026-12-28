@@ -3,6 +3,13 @@ import { useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
 
 /**
+ * The system keeps returning the URL that started the app for as long as the
+ * process lives, and the auto-lock unmounts the layout that uses this hook.
+ * Handled once per process, so unlocking does not open that link again.
+ */
+let initialUrlHandled = false;
+
+/**
  * Handle deep links: dfxwallet://buy, dfxwallet://receive, etc.
  *
  * Supported paths:
@@ -47,13 +54,17 @@ export function useDeepLink() {
 
     // Handle initial URL (app opened via deep link).
     // .catch keeps a rejection from getInitialURL out of the unhandled queue.
-    Linking.getInitialURL()
-      .then((url) => {
-        if (url) handleUrl({ url });
-      })
-      .catch((err: unknown) => {
-        console.warn('useDeepLink: getInitialURL failed', err);
-      });
+    if (!initialUrlHandled) {
+      Linking.getInitialURL()
+        .then((url) => {
+          if (initialUrlHandled) return;
+          initialUrlHandled = true;
+          if (url) handleUrl({ url });
+        })
+        .catch((err: unknown) => {
+          console.warn('useDeepLink: getInitialURL failed', err);
+        });
+    }
 
     return () => subscription.remove();
   }, [router]);
