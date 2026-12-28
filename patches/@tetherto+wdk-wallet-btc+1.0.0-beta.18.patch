@@ -1,9 +1,9 @@
 diff --git a/node_modules/@tetherto/wdk-wallet-btc/src/satoshis.js b/node_modules/@tetherto/wdk-wallet-btc/src/satoshis.js
 new file mode 100644
-index 0000000..af47331
+index 0000000..90afd33
 --- /dev/null
 +++ b/node_modules/@tetherto/wdk-wallet-btc/src/satoshis.js
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,83 @@
 +// Copyright 2024 Tether Operations Limited
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,6 +23,7 @@ index 0000000..af47331
 +
 +const UNSIGNED_INTEGER = /^\d+$/
 +const SIGNED_INTEGER = /^-?\d+$/
++const UNSIGNED_DECIMAL = /^\d+(\.\d+)?$/
 +
 +/**
 + * Validates an amount reported by a bitcoin server, without rounding or coercing it.
@@ -52,20 +53,90 @@ index 0000000..af47331
 +
 +  return parsed
 +}
++
++/**
++ * Validates an Electrum balance answer. Takes over the two fields of the protocol only, so that
++ * a server can't set fields that a client is supposed to compute itself.
++ *
++ * @param {unknown} balance - The balance, as reported by the server.
++ * @returns {{ confirmed: number, unconfirmed: number }} The balance (in satoshis).
++ * @throws {ProviderError} If an amount is malformed.
++ */
++export function parseElectrumBalance (balance) {
++  return {
++    confirmed: parseSatoshis(balance?.confirmed, 'confirmed balance'),
++    unconfirmed: parseSatoshis(balance?.unconfirmed ?? 0, 'unconfirmed balance', { signed: true })
++  }
++}
++
++/**
++ * Validates a fee rate reported by a server.
++ *
++ * @param {unknown} rate - The fee rate (in any unit), as reported by the server.
++ * @returns {number} The fee rate.
++ * @throws {ProviderError} If the fee rate is not a finite, non-negative number or decimal string.
++ */
++export function parseFeeRate (rate) {
++  const parsed = typeof rate === 'number' || (typeof rate === 'string' && UNSIGNED_DECIMAL.test(rate)) ? Number(rate) : NaN
++
++  if (!Number.isFinite(parsed) || parsed < 0) {
++    throw new ProviderError("Malformed fee rate in the bitcoin server's response.", {
++      reason: ProviderErrorReason.INTERNAL_SERVER_ERROR
++    })
++  }
++
++  return parsed
++}
 diff --git a/node_modules/@tetherto/wdk-wallet-btc/src/transports/blockbook-client.js b/node_modules/@tetherto/wdk-wallet-btc/src/transports/blockbook-client.js
-index 4bee4e3..6ae15ff 100644
+index 4bee4e3..e7aa4d7 100644
 --- a/node_modules/@tetherto/wdk-wallet-btc/src/transports/blockbook-client.js
 +++ b/node_modules/@tetherto/wdk-wallet-btc/src/transports/blockbook-client.js
 @@ -15,6 +15,8 @@
  
  import { NoSuchElementError, ProviderError, ProviderErrorReason } from '@tetherto/wdk-wallet'
  
-+import { parseSatoshis } from '../satoshis.js'
++import { parseFeeRate, parseSatoshis } from '../satoshis.js'
 +
  /** @typedef {import('./btc-client.js').default} IBtcClient */
  /** @typedef {import('./btc-client.js').BtcBalance} BtcBalance */
  /** @typedef {import('./btc-client.js').BtcUtxo} BtcUtxo */
-@@ -125,7 +127,7 @@ function getUnconfirmedOutgoing (transactions, address) {
+@@ -44,6 +46,26 @@ function toProviderErrorReason (status) {
+   }
+ }
+ 
++/**
++ * Checks the fields that decide which amounts count as pending, since a malformed one would
++ * silently drop an amount from the balance.
++ *
++ * @param {Array<Object>} transactions - Transactions returned for the address.
++ * @throws {ProviderError} If a transaction is malformed.
++ */
++function assertTransactions (transactions) {
++  const isEntry = entry => typeof entry?.isAddress === 'boolean' && (!entry.isAddress || Array.isArray(entry.addresses))
++  const isEntries = entries => Array.isArray(entries) && entries.every(isEntry)
++  const isTransaction = tx => Number.isInteger(tx?.blockHeight) &&
++    (tx.blockHeight !== -1 || (typeof tx.txid === 'string' && isEntries(tx.vin) && isEntries(tx.vout)))
++
++  if (!Array.isArray(transactions) || !transactions.every(isTransaction)) {
++    throw new ProviderError("Malformed transaction in the bitcoin server's response.", {
++      reason: ProviderErrorReason.INTERNAL_SERVER_ERROR
++    })
++  }
++}
++
+ /**
+  * Sums the amount leaving an address through its unconfirmed transactions.
+  *
+@@ -60,6 +82,8 @@ function toProviderErrorReason (status) {
+  * @returns {number} Unconfirmed outgoing amount in satoshis.
+  */
+ function getUnconfirmedOutgoing (transactions, address) {
++  assertTransactions(transactions || [])
++
+   const pendingTxs = (transactions || []).filter(tx => tx.blockHeight === -1)
+   const pendingTxids = new Set(pendingTxs.map(tx => tx.txid))
+   const pendingTxsById = new Map(pendingTxs.map(tx => [tx.txid, tx]))
+@@ -125,7 +149,7 @@ function getUnconfirmedOutgoing (transactions, address) {
  function sumOwnedValues (entries, address) {
    return (entries || [])
      .filter(entry => entry.isAddress && entry.addresses?.includes(address))
@@ -74,7 +145,7 @@ index 4bee4e3..6ae15ff 100644
  }
  
  /**
-@@ -190,8 +192,8 @@ export default class BlockbookClient {
+@@ -190,8 +214,8 @@ export default class BlockbookClient {
      const unconfirmedOutgoing = getUnconfirmedOutgoing(data.transactions, address)
  
      return {
@@ -85,15 +156,129 @@ index 4bee4e3..6ae15ff 100644
        unconfirmedOutgoing
      }
    }
-@@ -208,7 +210,7 @@ export default class BlockbookClient {
+@@ -208,7 +232,8 @@ export default class BlockbookClient {
      return data.map(u => ({
        tx_hash: u.txid,
        tx_pos: u.vout,
 -      value: Number(u.value),
-+      value: parseSatoshis(u.value, 'UTXO value'),
++      // Validated by the account where it is used: the poll after a broadcast needs the outpoints only.
++      value: u.value,
        height: u.height
      }))
    }
+@@ -312,7 +337,7 @@ export default class BlockbookClient {
+   async _estimateFeeFromBlockbook (blocks) {
+     try {
+       const data = await this._get(`/v1/estimatefee/${blocks}`)
+-      const rate = Number(data.result ?? data)
++      const rate = parseFeeRate(data.result ?? data)
+       if (rate > 0) return rate
+       return null
+     } catch {
+@@ -343,7 +368,9 @@ export default class BlockbookClient {
+     else if (blocks <= 6) satPerVB = data.hourFee
+     else satPerVB = data.economyFee
+ 
+-    if (!satPerVB || satPerVB <= 0) {
++    satPerVB = parseFeeRate(satPerVB ?? 0)
++
++    if (satPerVB <= 0) {
+       throw new ProviderError('Fee estimation is unavailable', {
+         reason: ProviderErrorReason.INTERNAL_SERVER_ERROR
+       })
+diff --git a/node_modules/@tetherto/wdk-wallet-btc/src/transports/mempool-electrum-client.js b/node_modules/@tetherto/wdk-wallet-btc/src/transports/mempool-electrum-client.js
+index 9f07d75..0e25794 100644
+--- a/node_modules/@tetherto/wdk-wallet-btc/src/transports/mempool-electrum-client.js
++++ b/node_modules/@tetherto/wdk-wallet-btc/src/transports/mempool-electrum-client.js
+@@ -19,6 +19,7 @@ import MempoolClient from '@mempool/electrum-client'
+ import { networks } from 'bitcoinjs-lib'
+ import * as tls from 'node:tls'
+ import { toScriptHash } from './btc-client.js'
++import { parseElectrumBalance, parseFeeRate } from '../satoshis.js'
+ 
+ /**
+  * @typedef {Object} MempoolElectrumConfig
+@@ -203,7 +204,7 @@ export default class MempoolElectrumClient {
+    * @returns {Promise<BtcBalance>} The balance information.
+    */
+   async getBalance (address) {
+-    return this._client.blockchainScripthash_getBalance(toScriptHash(address, this._network))
++    return parseElectrumBalance(await this._client.blockchainScripthash_getBalance(toScriptHash(address, this._network)))
+   }
+ 
+   /**
+@@ -273,6 +274,6 @@ export default class MempoolElectrumClient {
+         reason: ProviderErrorReason.INTERNAL_SERVER_ERROR
+       })
+     }
+-    return rate
++    return parseFeeRate(rate)
+   }
+ }
+diff --git a/node_modules/@tetherto/wdk-wallet-btc/src/transports/ws.js b/node_modules/@tetherto/wdk-wallet-btc/src/transports/ws.js
+index a693370..778ab92 100644
+--- a/node_modules/@tetherto/wdk-wallet-btc/src/transports/ws.js
++++ b/node_modules/@tetherto/wdk-wallet-btc/src/transports/ws.js
+@@ -17,6 +17,7 @@ import { ProviderError, ProviderErrorReason } from '@tetherto/wdk-wallet'
+ 
+ import { networks } from 'bitcoinjs-lib'
+ import { toScriptHash } from './btc-client.js'
++import { parseElectrumBalance, parseFeeRate } from '../satoshis.js'
+ 
+ /**
+  * @typedef {Object} ElectrumWsConfig
+@@ -249,7 +250,7 @@ export default class ElectrumWs {
+    * @returns {Promise<BtcBalance>} The balance information.
+    */
+   async getBalance (address) {
+-    return this._request('blockchain.scripthash.get_balance', [toScriptHash(address, this._network)])
++    return parseElectrumBalance(await this._request('blockchain.scripthash.get_balance', [toScriptHash(address, this._network)]))
+   }
+ 
+   /**
+@@ -319,6 +320,6 @@ export default class ElectrumWs {
+         reason: ProviderErrorReason.INTERNAL_SERVER_ERROR
+       })
+     }
+-    return rate
++    return parseFeeRate(rate)
+   }
+ }
+diff --git a/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-btc.js b/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-btc.js
+index 5d5ac29..0af0e74 100644
+--- a/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-btc.js
++++ b/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-btc.js
+@@ -291,9 +291,17 @@ export default class WalletAccountBtc extends WalletAccountReadOnlyBtc {
+ 
+       await new Promise((resolve) => setTimeout(resolve, POLLING_INTERVAL))
+ 
+-      const currentUtxos = await this._client.listUnspent(address)
++      let currentUtxos
++      try {
++        currentUtxos = await this._client.listUnspent(address)
++        if (!Array.isArray(currentUtxos)) continue
++      } catch {
++        // The transaction is out already, so an unusable answer must not report it as failed.
++        continue
++      }
++
+       const hasSpentOutpoints = currentUtxos
+-        .some(({ tx_hash: txHash, tx_pos: txPos }) => spentOutpoints.has(`${txHash}:${txPos}`))
++        .some(utxo => spentOutpoints.has(`${utxo?.tx_hash}:${utxo?.tx_pos}`))
+ 
+       if (!hasSpentOutpoints) break
+     }
+@@ -508,6 +516,10 @@ export default class WalletAccountBtc extends WalletAccountReadOnlyBtc {
+       const prevHex = await this._client.getTransaction(prevTxId)
+       const prevTx = Transaction.fromHex(prevHex)
+ 
++      if (prevTx.getId() !== prevTxId) {
++        throw new AssertionError(`Previous transaction id mismatch for input ${prevTxId}:${input.index}.`)
++      }
++
+       totalInput += BigInt(prevTx.outs[input.index].value)
+     }
+ 
 diff --git a/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-read-only-btc.js b/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-read-only-btc.js
 index bbd7c47..cf1a4b5 100644
 --- a/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-read-only-btc.js
