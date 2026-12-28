@@ -7,6 +7,8 @@
  *   render through @testing-library/react-native.
  */
 
+const jestExpoPreset = require('jest-expo/jest-preset');
+
 const sharedTransform = {
   '^.+\\.tsx?$': [
     'babel-jest',
@@ -19,6 +21,20 @@ const sharedTransform = {
     },
   ],
 };
+
+// ESM-only packages behind react-native-svg/css, which react-native-qrcode-svg
+// loads. Babel must emit CJS the way Metro does.
+const svgCssEsmPackages = [
+  'boolbase',
+  'css-select',
+  'css-what',
+  'dom-serializer',
+  'domelementtype',
+  'domhandler',
+  'domutils',
+  'entities',
+  'nth-check',
+].join('|');
 
 const sharedNameMapper = {
   '^@/(.*)$': '<rootDir>/src/$1',
@@ -103,6 +119,9 @@ module.exports = {
       displayName: 'components',
       preset: 'jest-expo',
       transform: sharedTransform,
+      transformIgnorePatterns: jestExpoPreset.transformIgnorePatterns.map((pattern) =>
+        pattern.replace('/node_modules/(?!(', `/node_modules/(?!(${svgCssEsmPackages}|`),
+      ),
       testMatch: ['<rootDir>/test/components/**/*.test.tsx'],
       // Same global flag setup as the unit project: pin every
       // EXPO_PUBLIC_ENABLE_* to "true" before any feature wrapper loads,
