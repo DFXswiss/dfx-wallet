@@ -69,6 +69,7 @@ const UTXO_ERROR =
   "ProviderError: Malformed UTXO value in the bitcoin server's response: " +
   'expected a non-negative safe integer of satoshis.';
 const FEE_ERROR = "ProviderError: Malformed fee rate in the bitcoin server's response.";
+const HASH_ERROR = "ProviderError: Malformed transaction hash in the bitcoin server's response.";
 const SENT = { hash: expect.stringMatching(/^[0-9a-f]{64}$/), fee: '282' };
 
 const MALFORMED_VALUES: [string, string | null][] = [
@@ -90,6 +91,18 @@ const MALFORMED_VALUES: [string, string | null][] = [
   ['null', 'null'],
   ['a missing value', null],
 ];
+
+const SERVERS = ['electrum', 'electrum-ws', 'blockbook'] as const;
+const HASH = `"${'ab'.repeat(32)}"`;
+const UPPER_CASE_HASH = `"${'AB'.repeat(32)}"`;
+// Turning such a value into a string throws.
+const OBJECT = '{"toString":1}';
+
+/** A list of one unspent output; hash and index are raw JSON text. */
+function oneUtxo(server: (typeof SERVERS)[number], hash: string, index: string): string {
+  const [hashKey, indexKey] = server === 'blockbook' ? ['txid', 'vout'] : ['tx_hash', 'tx_pos'];
+  return `[{"${hashKey}":${hash},"${indexKey}":${index},"value":100000}]`;
+}
 
 jest.setTimeout(60_000);
 
@@ -143,11 +156,26 @@ describe('@tetherto/wdk-wallet-btc patch: values reported by the server', () => 
     });
   });
 
+  // bitcoinjs-lib cuts trailing characters off and accepts the rest.
   it.each([
-    ['transaction hash', '"tx_hash":"abab","tx_pos":0'],
-    ['output index', `"tx_hash":"${'ab'.repeat(32)}","tx_pos":"0"`],
-  ])('sends nothing when the %s of an unspent output is malformed', (_name, outpoint) => {
-    const unspent = `[{${outpoint},"height":800000,"value":100000}]`;
+    ['is too short', '"abab"'],
+    ['has a trailing hexadecimal character', HASH.replace(/"$/, 'a"')],
+    ['has a trailing other character', HASH.replace(/"$/, 'z"')],
+    ['has a trailing line break', HASH.replace(/"$/, '\\n"')],
+    ['has another character inside', HASH.replace('"ab', '"zz')],
+    ['is a number', '7'],
+    ['is an object', OBJECT],
+    ['is null', 'null'],
+  ])('signs nothing when the hash of an unspent output %s', (_name, hash) => {
+    for (const server of SERVERS) {
+      expect(runOne({ server, operation: 'send', unspent: oneUtxo(server, hash, '0') })).toEqual(
+        refused(HASH_ERROR),
+      );
+    }
+  });
+
+  it('sends nothing when the index of an unspent output is malformed', () => {
+    const unspent = oneUtxo('electrum', HASH, '"0"');
     const outcome = runOne({ operation: 'send', unspent });
     expect(outcome.error).toBeDefined();
     expect(outcome.broadcasts).toBe(0);
@@ -180,16 +208,10 @@ describe('@tetherto/wdk-wallet-btc patch: values reported by the server', () => 
       expect(outcome).toEqual({ result: SENT, signatures: 1, broadcasts: 1, polls: 1 });
     });
 
-    const HASH = `"${'ab'.repeat(32)}"`;
-    // Turning such a value into a string throws.
-    const OBJECT = '{"toString":1}';
-
     // None of these shows that the spent output is gone, so the poll runs until its time is over.
-    describe.each(['electrum', 'electrum-ws', 'blockbook'] as const)('from %s', (server) => {
-      const [hashKey, indexKey] = server === 'blockbook' ? ['txid', 'vout'] : ['tx_hash', 'tx_pos'];
-      const outpoint = (hash: string, index: string) =>
-        `[{"${hashKey}":${hash},"${indexKey}":${index},"value":100000}]`;
-      const unspent = server === 'blockbook' ? blockbookUtxos('"100000"') : electrumUtxos('100000');
+    describe.each(SERVERS)('from %s', (server) => {
+      const outpoint = (hash: string, index: string) => oneUtxo(server, hash, index);
+      const unspent = outpoint(HASH, '0');
 
       it.each([
         ['null', 'null'],
@@ -202,10 +224,26 @@ describe('@tetherto/wdk-wallet-btc patch: values reported by the server', () => 
         ['a number as hash', outpoint('7', '0')],
         ['a short hash', outpoint('"abab"', '0')],
         ['a string as index', outpoint(HASH, '"0"')],
-        ['a missing index', `[{"${hashKey}":${HASH}}]`],
+        ['a missing index', outpoint(HASH, '0').replace(/"(vout|tx_pos)":0,/, '')],
+        ['a negative index', outpoint(HASH, '-1')],
+        ['an index above 0xffffffff', outpoint(HASH, '4294967296')],
       ])('reports the transaction as sent and polls on after %s', (_name, answer) => {
         expect(
           runOne({ server, operation: 'send', unspent, unspentAfterBroadcast: answer }),
+        ).toEqual({ result: SENT, signatures: 1, broadcasts: 1, polls: 2 });
+      });
+
+      it.each([
+        ['upper case before and lower case after', UPPER_CASE_HASH, HASH],
+        ['lower case before and upper case after', HASH, UPPER_CASE_HASH],
+      ])('still sees the spent output with its hash in %s', (_name, before, after) => {
+        expect(
+          runOne({
+            server,
+            operation: 'send',
+            unspent: outpoint(before, '0'),
+            unspentAfterBroadcast: outpoint(after, '0'),
+          }),
         ).toEqual({ result: SENT, signatures: 1, broadcasts: 1, polls: 2 });
       });
     });
