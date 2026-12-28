@@ -216,7 +216,8 @@ export default function VerifyPinScreen() {
   };
 
   const handleSubmit = () => {
-    if (unlockedRef.current || processing || isLocked || !isLegacyPin || pin.length < 4) return;
+    if (unlockedRef.current || biometricInFlightRef.current || processing || isLocked) return;
+    if (!isLegacyPin || pin.length < 4) return;
     void checkPin(pin);
   };
 
@@ -325,7 +326,7 @@ export default function VerifyPinScreen() {
             testID="verify-pin-submit"
             title={t('common.confirm')}
             onPress={handleSubmit}
-            disabled={pin.length < 4 || processing || isLocked}
+            disabled={pin.length < 4 || processing || isLocked || biometricInFlight}
           />
         )}
       </View>

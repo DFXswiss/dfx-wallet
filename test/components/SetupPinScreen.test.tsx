@@ -319,17 +319,19 @@ describe('SetupPinScreen', () => {
     expect(mockSetAuthenticated).toHaveBeenCalledTimes(1);
   });
 
-  it('rolls authentication back when finishing onboarding fails', async () => {
+  it('locks and opens the unlock screen when only finishing onboarding fails', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     mockSetOnboarded.mockRejectedValue(new Error('keychain unavailable'));
-    const { getByTestId } = render(<SetupPinScreen />);
+    const { getByTestId, queryByTestId } = render(<SetupPinScreen />);
 
     await enterPin(getByTestId, '123456');
     await enterPin(getByTestId, '123456');
 
-    await waitFor(() => expect(getByTestId('setup-pin-error')).toBeTruthy());
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/(pin)/verify'));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockSetPin).toHaveBeenCalledWith('123456');
     expect(mockSetAuthenticated.mock.calls).toEqual([[true], [false]]);
-    expect(mockReplace).not.toHaveBeenCalled();
+    expect(queryByTestId('setup-pin-error')).toBeNull();
     warn.mockRestore();
   });
 

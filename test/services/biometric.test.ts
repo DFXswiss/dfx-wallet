@@ -7,12 +7,14 @@ import {
 
 const hasHardware = LA.hasHardwareAsync as jest.Mock;
 const isEnrolled = LA.isEnrolledAsync as jest.Mock;
+const enrolledLevel = LA.getEnrolledLevelAsync as jest.Mock;
 const supportedTypes = LA.supportedAuthenticationTypesAsync as jest.Mock;
 const authenticate = LA.authenticateAsync as jest.Mock;
 
 beforeEach(() => {
   hasHardware.mockReset();
   isEnrolled.mockReset();
+  enrolledLevel.mockReset().mockResolvedValue(LA.SecurityLevel.BIOMETRIC_STRONG);
   supportedTypes.mockReset();
   authenticate.mockReset();
 });
@@ -40,6 +42,20 @@ describe('isBiometricAvailable', () => {
     hasHardware.mockResolvedValue(true);
     isEnrolled.mockResolvedValue(false);
     expect(await isBiometricAvailable()).toBe(false);
+  });
+
+  it('returns false when only weak biometrics are enrolled', async () => {
+    hasHardware.mockResolvedValue(true);
+    isEnrolled.mockResolvedValue(true);
+    enrolledLevel.mockResolvedValue(LA.SecurityLevel.BIOMETRIC_WEAK);
+    expect(await isBiometricAvailable()).toBe(false);
+  });
+
+  it('stays available while iOS reports enrolled biometrics below the strong level', async () => {
+    hasHardware.mockResolvedValue(true);
+    isEnrolled.mockResolvedValue(true);
+    enrolledLevel.mockResolvedValue(LA.SecurityLevel.SECRET);
+    expect(await isBiometricAvailable()).toBe(true);
   });
 
   it('returns false when the availability check rejects', async () => {
