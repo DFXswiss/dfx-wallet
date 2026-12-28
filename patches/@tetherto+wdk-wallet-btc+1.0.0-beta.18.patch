@@ -1,0 +1,180 @@
+diff --git a/node_modules/@tetherto/wdk-wallet-btc/src/satoshis.js b/node_modules/@tetherto/wdk-wallet-btc/src/satoshis.js
+new file mode 100644
+index 0000000..af47331
+--- /dev/null
++++ b/node_modules/@tetherto/wdk-wallet-btc/src/satoshis.js
+@@ -0,0 +1,48 @@
++// Copyright 2024 Tether Operations Limited
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++'use strict'
++
++import { ProviderError, ProviderErrorReason } from '@tetherto/wdk-wallet'
++
++const UNSIGNED_INTEGER = /^\d+$/
++const SIGNED_INTEGER = /^-?\d+$/
++
++/**
++ * Validates an amount reported by a bitcoin server, without rounding or coercing it.
++ *
++ * Accepts a number, a bigint or a decimal integer string, and only if it is a safe integer.
++ *
++ * @param {unknown} amount - The amount (in satoshis), as reported by the server.
++ * @param {string} name - The name of the amount, for the error message.
++ * @param {{ signed?: boolean }} [options] - If signed is set, negative amounts are accepted too.
++ * @returns {number} The amount, as a safe integer.
++ * @throws {ProviderError} If the amount is malformed.
++ */
++export function parseSatoshis (amount, name, { signed = false } = {}) {
++  let parsed = NaN
++
++  if (typeof amount === 'number') {
++    parsed = amount
++  } else if (typeof amount === 'bigint' || (typeof amount === 'string' && (signed ? SIGNED_INTEGER : UNSIGNED_INTEGER).test(amount))) {
++    parsed = Number(amount)
++  }
++
++  if (!Number.isSafeInteger(parsed) || (!signed && parsed < 0)) {
++    throw new ProviderError(`Malformed ${name} in the bitcoin server's response: expected a ${signed ? '' : 'non-negative '}safe integer of satoshis.`, {
++      reason: ProviderErrorReason.INTERNAL_SERVER_ERROR
++    })
++  }
++
++  return parsed
++}
+diff --git a/node_modules/@tetherto/wdk-wallet-btc/src/transports/blockbook-client.js b/node_modules/@tetherto/wdk-wallet-btc/src/transports/blockbook-client.js
+index 4bee4e3..6ae15ff 100644
+--- a/node_modules/@tetherto/wdk-wallet-btc/src/transports/blockbook-client.js
++++ b/node_modules/@tetherto/wdk-wallet-btc/src/transports/blockbook-client.js
+@@ -15,6 +15,8 @@
+ 
+ import { NoSuchElementError, ProviderError, ProviderErrorReason } from '@tetherto/wdk-wallet'
+ 
++import { parseSatoshis } from '../satoshis.js'
++
+ /** @typedef {import('./btc-client.js').default} IBtcClient */
+ /** @typedef {import('./btc-client.js').BtcBalance} BtcBalance */
+ /** @typedef {import('./btc-client.js').BtcUtxo} BtcUtxo */
+@@ -125,7 +127,7 @@ function getUnconfirmedOutgoing (transactions, address) {
+ function sumOwnedValues (entries, address) {
+   return (entries || [])
+     .filter(entry => entry.isAddress && entry.addresses?.includes(address))
+-    .reduce((total, entry) => total + Number(entry.value), 0)
++    .reduce((total, entry) => total + parseSatoshis(entry.value, 'transaction value'), 0)
+ }
+ 
+ /**
+@@ -190,8 +192,8 @@ export default class BlockbookClient {
+     const unconfirmedOutgoing = getUnconfirmedOutgoing(data.transactions, address)
+ 
+     return {
+-      confirmed: Number(data.balance),
+-      unconfirmed: Number(data.unconfirmedBalance),
++      confirmed: parseSatoshis(data.balance, 'confirmed balance'),
++      unconfirmed: parseSatoshis(data.unconfirmedBalance ?? 0, 'unconfirmed balance', { signed: true }),
+       unconfirmedOutgoing
+     }
+   }
+@@ -208,7 +210,7 @@ export default class BlockbookClient {
+     return data.map(u => ({
+       tx_hash: u.txid,
+       tx_pos: u.vout,
+-      value: Number(u.value),
++      value: parseSatoshis(u.value, 'UTXO value'),
+       height: u.height
+     }))
+   }
+diff --git a/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-read-only-btc.js b/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-read-only-btc.js
+index bbd7c47..cf1a4b5 100644
+--- a/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-read-only-btc.js
++++ b/node_modules/@tetherto/wdk-wallet-btc/src/wallet-account-read-only-btc.js
+@@ -26,6 +26,7 @@ import { toHex } from 'uint8array-tools'
+ 
+ import FailoverProvider from '@tetherto/wdk-failover-provider'
+ 
++import { parseSatoshis } from './satoshis.js'
+ import { BlockbookClient, ElectrumTcp, ElectrumSsl, ElectrumTls, ElectrumWs } from './transports/index.js'
+ 
+ const { MessageFactory } = bitcoinMessageModule.default ?? bitcoinMessageModule
+@@ -34,6 +35,7 @@ const bitcoinMessage = MessageFactory(ecc)
+ /** @typedef {import('./transports/index.js').MempoolElectrumConfig} MempoolElectrumConfig */
+ /** @typedef {import('./transports/index.js').MempoolElectrumClient} MempoolElectrumClient */
+ /** @typedef {import('./transports/index.js').IBtcClient} IBtcClient */
++/** @typedef {import('./transports/index.js').BtcUtxo} BtcUtxo */
+ /** @typedef {import('./transports/blockbook-client.js').BlockbookClientConfig} BlockbookClientConfig */
+ /** @typedef {import('./transports/ws.js').ElectrumWsConfig} ElectrumWsConfig */
+ 
+@@ -205,11 +207,13 @@ export default class WalletAccountReadOnlyBtc extends WalletAccountReadOnly {
+ 
+     const { confirmed, unconfirmed, unconfirmedOutgoing } = await this._client.getBalance(address)
+ 
++    const confirmedSats = BigInt(parseSatoshis(confirmed, 'confirmed balance'))
++
+     if (unconfirmedOutgoing !== undefined) {
+-      return BigInt(confirmed - unconfirmedOutgoing)
++      return confirmedSats - BigInt(parseSatoshis(unconfirmedOutgoing, 'unconfirmed outgoing balance', { signed: true }))
+     }
+ 
+-    return BigInt(confirmed + (unconfirmed || 0))
++    return confirmedSats + BigInt(parseSatoshis(unconfirmed ?? 0, 'unconfirmed balance', { signed: true }))
+   }
+ 
+   /**
+@@ -428,7 +432,7 @@ export default class WalletAccountReadOnlyBtc extends WalletAccountReadOnly {
+       feeRate = Math.max(Math.round(Number(feeRateRaw) * 100_000), 1)
+     }
+ 
+-    const unspent = await this._client.listUnspent(fromAddress)
++    const unspent = await this._listValidUnspent(fromAddress)
+     if (!unspent || unspent.length === 0) {
+       return { amount: 0n, fee: 0n, changeValue: 0n }
+     }
+@@ -452,7 +456,7 @@ export default class WalletAccountReadOnlyBtc extends WalletAccountReadOnly {
+         .slice(0, MAX_UTXO_INPUTS)
+     }
+ 
+-    const totalInputValueSats = spendableUtxos.reduce((sum, u) => sum + u.value, 0)
++    const totalInputValueSats = parseSatoshis(spendableUtxos.reduce((sum, u) => sum + u.value, 0), 'total UTXO value')
+     const inputCount = spendableUtxos.length
+     const txOverheadVBytes = 11
+     const outputVBytes = 34
+@@ -566,6 +570,20 @@ export default class WalletAccountReadOnlyBtc extends WalletAccountReadOnly {
+     await this._client.connect()
+   }
+ 
++  /**
++   * Returns the unspent outputs of an address, rejecting the whole response if any value is malformed.
++   *
++   * @private
++   * @param {string} address - The bitcoin address.
++   * @returns {Promise<BtcUtxo[] | null | undefined>} The unspent outputs, each with a safe integer value.
++   * @throws {ProviderError} If the server reports a value that is not a non-negative safe integer.
++   */
++  async _listValidUnspent (address) {
++    const unspent = await this._client.listUnspent(address)
++
++    return unspent?.map(u => ({ ...u, value: parseSatoshis(u?.value, 'UTXO value') }))
++  }
++
+   /** @private */
+   _toBigInt (v) { return typeof v === 'bigint' ? v : BigInt(Math.round(Number(v))) }
+ 
+@@ -600,7 +618,7 @@ export default class WalletAccountReadOnlyBtc extends WalletAccountReadOnly {
+     const fromAddressOutput = new Output({ descriptor: `addr(${fromAddress})`, network })
+     const toAddressOutput = new Output({ descriptor: `addr(${toAddress})`, network })
+ 
+-    const unspent = await this._client.listUnspent(fromAddress)
++    const unspent = await this._listValidUnspent(fromAddress)
+ 
+     if (!unspent || unspent.length === 0) {
+       throw new TransactionError('No unspent outputs available.', {
