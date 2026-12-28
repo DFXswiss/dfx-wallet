@@ -53,7 +53,8 @@ function AuthenticatedLayout() {
 
   useEffect(() => {
     dfxApi.setOnUnauthorized(authenticateSilent);
-    return () => dfxApi.setOnUnauthorized(null);
+    // A new app root can mount before this one is gone; keep its handler.
+    return () => dfxApi.clearOnUnauthorized(authenticateSilent);
   }, [authenticateSilent]);
 
   // Once we have a DFX session, attach BTC + Spark wallets to the user's

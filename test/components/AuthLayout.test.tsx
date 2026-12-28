@@ -4,29 +4,34 @@ import { render } from '@testing-library/react-native';
 // jest.mock factories are hoisted above any local const. We create the
 // spy fns inside each factory and expose them via a non-API export so the
 // test can grab them after import.
+const mockAuthenticateSilent = { current: jest.fn() };
 jest.mock('@/hooks', () => {
+  const { useState } = jest.requireActual('react');
   const useDeepLinkSpy = jest.fn();
   const useDfxAutoLinkSpy = jest.fn();
-  const authenticateSilent = jest.fn();
   return {
     useDeepLink: () => useDeepLinkSpy(),
-    useDfxAuth: () => ({
-      authenticate: jest.fn(),
-      authenticateSilent,
-      reauthenticateAsOwner: jest.fn(),
-      logout: jest.fn(),
-      isAuthenticating: false,
-      error: null,
-    }),
+    useDfxAuth: () => {
+      // Like the real hook, every mounted layout keeps a handler of its own.
+      const [authenticateSilent] = useState(() => mockAuthenticateSilent.current);
+      return {
+        authenticate: jest.fn(),
+        authenticateSilent,
+        reauthenticateAsOwner: jest.fn(),
+        logout: jest.fn(),
+        isAuthenticating: false,
+        error: null,
+      };
+    },
     useDfxAutoLink: () => useDfxAutoLinkSpy(),
-    __spies: { useDeepLinkSpy, useDfxAutoLinkSpy, authenticateSilent },
+    __spies: { useDeepLinkSpy, useDfxAutoLinkSpy },
   };
 });
 
-jest.mock('@/features/dfx-backend/services', () => {
-  const setOnUnauthorized = jest.fn();
-  return { dfxApi: { setOnUnauthorized }, __spies: { setOnUnauthorized } };
-});
+// The real client, so the tests see which handler is registered in the end.
+jest.mock('@/features/dfx-backend/services', () => ({
+  dfxApi: jest.requireActual('@/features/dfx-backend/services/api').dfxApi,
+}));
 
 const mockUseAutoLock = jest.fn();
 jest.mock('@/hooks/useAutoLock', () => ({
@@ -44,18 +49,19 @@ jest.mock('expo-router', () => {
 });
 
 import AuthLayout from '../../app/(auth)/_layout';
+import { dfxApi } from '@/features/dfx-backend/services';
 import { useAuthStore } from '@/store';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const hookSpies = (require('@/hooks') as { __spies: Record<string, jest.Mock> }).__spies;
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const dfxSpies = (require('@/features/dfx-backend/services') as { __spies: Record<string, jest.Mock> })
-  .__spies;
+
+const registeredHandler = (): unknown => Reflect.get(dfxApi, 'onUnauthorized');
 
 describe('AuthLayout', () => {
   beforeEach(() => {
     Object.values(hookSpies).forEach((s) => s.mockReset());
-    Object.values(dfxSpies).forEach((s) => s.mockReset());
+    mockAuthenticateSilent.current = jest.fn();
+    dfxApi.setOnUnauthorized(null);
     mockUseAutoLock.mockReset();
     useAuthStore.setState({ isAuthenticated: false });
     mockSegments.current = ['(auth)', '(tabs)', 'dashboard'];
@@ -78,7 +84,7 @@ describe('AuthLayout', () => {
   it('wires the silent 401 handler and auto-link without auto-lock', () => {
     useAuthStore.setState({ isAuthenticated: true });
     render(<AuthLayout />);
-    expect(dfxSpies.setOnUnauthorized).toHaveBeenCalledWith(hookSpies.authenticateSilent);
+    expect(registeredHandler()).toBe(mockAuthenticateSilent.current);
     expect(hookSpies.useDfxAutoLinkSpy).toHaveBeenCalled();
     expect(mockUseAutoLock).toHaveBeenCalledTimes(0);
   });
@@ -89,7 +95,21 @@ describe('AuthLayout', () => {
 
     view.unmount();
 
-    expect(dfxSpies.setOnUnauthorized).toHaveBeenLastCalledWith(null);
+    expect(registeredHandler()).toBeNull();
+  });
+
+  it('keeps the handler of a new layout when the old one unmounts after it mounted', () => {
+    useAuthStore.setState({ isAuthenticated: true });
+    const oldLayout = render(<AuthLayout />);
+    const newHandler = jest.fn();
+    mockAuthenticateSilent.current = newHandler;
+    const newLayout = render(<AuthLayout />);
+
+    oldLayout.unmount();
+    expect(registeredHandler()).toBe(newHandler);
+
+    newLayout.unmount();
+    expect(registeredHandler()).toBeNull();
   });
 
   it('invokes useDeepLink on every render (unconditional hook call)', () => {

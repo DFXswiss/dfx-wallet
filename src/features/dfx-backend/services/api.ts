@@ -114,6 +114,11 @@ class DfxApi {
     this.onUnauthorized = handler;
   }
 
+  /** Clear `handler` only while it is still the registered one. */
+  clearOnUnauthorized(handler: (authGeneration: number) => Promise<string | null>) {
+    if (this.onUnauthorized === handler) this.onUnauthorized = null;
+  }
+
   async get<T>(path: string, options?: RequestOptions): Promise<T> {
     return this.request<T>('GET', path, undefined, options);
   }
