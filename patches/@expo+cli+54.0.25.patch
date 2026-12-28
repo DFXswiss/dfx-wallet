@@ -1,0 +1,15 @@
+diff --git a/node_modules/@expo/cli/build/src/utils/npm.js b/node_modules/@expo/cli/build/src/utils/npm.js
+index 3b13756..848b080 100644
+--- a/node_modules/@expo/cli/build/src/utils/npm.js
++++ b/node_modules/@expo/cli/build/src/utils/npm.js
+@@ -184,7 +184,9 @@ async function extractNpmTarballAsync(stream, props) {
+     transformStream.on('data', (chunk)=>{
+         hash.update(chunk);
+     });
+-    await pipeline(stream, transformStream, (0, _tar().extract)({
++    // tar 8 reads the archive from `input` and no longer returns a writable stream.
++    await pipeline(stream, transformStream, (input)=>(0, _tar().extract)({
++        input,
+         cwd,
+         filter,
+         onentry: (0, _createFileTransform.createEntryResolver)(name),
