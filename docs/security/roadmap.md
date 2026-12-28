@@ -130,7 +130,8 @@ ship per-screen or per-flow.
   `inactive`/`background`; device task-switcher verification remains.
 - [x] Lock authenticated sessions after 60 seconds or more in the
       background when PIN protection is enabled (`src/hooks/useAutoLockImpl.ts`,
-      mounted once in `app/_layout.tsx`).
+      mounted once in `app/_layout.tsx`). The time is kept in the auth store,
+      so it survives a new Android activity.
 - **Acceptance**: switching apps shows the overlay before the OS snapshot
   is taken; no leakage in iOS task switcher; returning after 60 seconds or
   more in the background requires the PIN again, returning earlier does not.

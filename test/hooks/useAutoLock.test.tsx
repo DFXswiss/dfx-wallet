@@ -13,6 +13,12 @@ function setCurrentAppState(value: AppStateStatus): void {
 
 jest.mock('@/config/features', () => ({ FEATURES: { PIN: true } }));
 
+jest.mock('expo-secure-store', () => ({
+  setItemAsync: async () => undefined,
+  getItemAsync: async () => null,
+  deleteItemAsync: async () => undefined,
+}));
+
 // eslint-disable-next-line import/first
 import { AUTO_LOCK_AFTER_MS, useAutoLock } from '@/hooks/useAutoLock';
 // eslint-disable-next-line import/first
@@ -31,7 +37,7 @@ describe('useAutoLock', () => {
     jest.clearAllMocks();
     listener = undefined;
     remove.mockReset();
-    useAuthStore.setState({ isAuthenticated: false, sessionEpoch: 0 });
+    useAuthStore.setState({ isAuthenticated: false, sessionEpoch: 0, awaySince: null });
     setCurrentAppState('active');
     jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, nextListener) => {
       listener = nextListener;
@@ -158,5 +164,101 @@ describe('useAutoLock', () => {
     const { unmount } = render(<AutoLockHarness />);
     unmount();
     expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  describe('when Android replaces the activity and with it the app root', () => {
+    beforeEach(() => {
+      useAuthStore.setState({ isAuthenticated: true });
+    });
+
+    it('locks at once when the new root mounts active after the window', () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+      const { unmount } = render(<AutoLockHarness />);
+      act(() => listener?.('background'));
+      unmount();
+
+      now.mockReturnValue(10_000 + AUTO_LOCK_AFTER_MS);
+      render(<AutoLockHarness />);
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().sessionEpoch).toBe(1);
+      expect(useAuthStore.getState().awaySince).toBeNull();
+    });
+
+    it('locks on active when the new root mounts in the background', () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+      const { unmount } = render(<AutoLockHarness />);
+      act(() => listener?.('background'));
+      unmount();
+
+      setCurrentAppState('background');
+      now.mockReturnValue(10_000 + AUTO_LOCK_AFTER_MS - 1);
+      render(<AutoLockHarness />);
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      now.mockReturnValue(10_000 + AUTO_LOCK_AFTER_MS);
+      act(() => listener?.('active'));
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    });
+
+    it('stays unlocked inside the window and starts a new one afterwards', () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+      const { unmount } = render(<AutoLockHarness />);
+      act(() => listener?.('background'));
+      unmount();
+
+      now.mockReturnValue(10_000 + AUTO_LOCK_AFTER_MS - 1);
+      render(<AutoLockHarness />);
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().awaySince).toBeNull();
+
+      act(() => listener?.('background'));
+      now.mockReturnValue(10_000 + AUTO_LOCK_AFTER_MS + 1);
+      act(() => listener?.('active'));
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().sessionEpoch).toBe(0);
+    });
+
+    it('counts from the unmount when the root is gone before the app leaves', () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+      const { unmount } = render(<AutoLockHarness />);
+      unmount();
+
+      now.mockReturnValue(10_000 + AUTO_LOCK_AFTER_MS);
+      render(<AutoLockHarness />);
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    });
+
+    it('starts no window when the old root goes after the new one is mounted', () => {
+      jest.spyOn(Date, 'now').mockReturnValue(10_000);
+      const oldRoot = render(<AutoLockHarness />);
+      render(<AutoLockHarness />);
+
+      oldRoot.unmount();
+
+      expect(useAuthStore.getState().awaySince).toBeNull();
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    });
+
+    it.each([
+      ['a lock', () => useAuthStore.getState().lockSession()],
+      ['a wallet reset', () => useAuthStore.getState().reset()],
+    ])('does not lock a session that started after %s', async (_name, endSession) => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+      const { unmount } = render(<AutoLockHarness />);
+      act(() => listener?.('background'));
+      unmount();
+      await endSession();
+
+      now.mockReturnValue(10_000 + AUTO_LOCK_AFTER_MS);
+      useAuthStore.getState().setAuthenticated(true);
+      const { sessionEpoch } = useAuthStore.getState();
+      render(<AutoLockHarness />);
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().sessionEpoch).toBe(sessionEpoch);
+    });
   });
 });
