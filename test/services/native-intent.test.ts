@@ -19,11 +19,14 @@ describe('redirectSystemPath', () => {
     expect(mockResolveIncomingPath).toHaveBeenCalledWith('dfxwallet://buy', true);
   });
 
-  it('falls back to the root when incoming-path processing throws', () => {
+  it.each([
+    [true, '/'],
+    [false, ''],
+  ])('never exposes a broken path to the router (initial: %s)', (initial, expected) => {
     mockResolveIncomingPath.mockImplementationOnce(() => {
       throw new Error('malformed native intent');
     });
 
-    expect(redirectSystemPath({ path: 'broken', initial: false })).toBe('/');
+    expect(redirectSystemPath({ path: 'broken', initial })).toBe(expected);
   });
 });

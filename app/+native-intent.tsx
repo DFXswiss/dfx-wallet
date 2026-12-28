@@ -9,6 +9,6 @@ export function redirectSystemPath({ path, initial }: RedirectSystemPathOptions)
   try {
     return resolveIncomingPath(path, initial);
   } catch {
-    return '/';
+    return initial ? '/' : '';
   }
 }
