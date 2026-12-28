@@ -45,6 +45,8 @@ type AuthState = {
   isOnboarded: boolean;
   isAuthenticated: boolean;
   sessionEpoch: number;
+  /** When the user left the app, or null while it is in use. Kept in memory only. */
+  awaySince: number | null;
   isDfxAuthenticated: boolean;
   biometricEnabled: boolean;
   pinHash: string | null;
@@ -159,6 +161,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isOnboarded: false,
   isAuthenticated: false,
   sessionEpoch: 0,
+  awaySince: null,
   isDfxAuthenticated: false,
   biometricEnabled: false,
   pinHash: null,
@@ -251,6 +254,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set((state) => ({
       isAuthenticated: value,
       sessionEpoch: state.isAuthenticated && !value ? state.sessionEpoch + 1 : state.sessionEpoch,
+      // A time from before this session must not lock it. While the app is away
+      // the time starts again instead of ending, so the new session still locks.
+      awaySince:
+        value && !state.isAuthenticated && state.awaySince !== null ? Date.now() : state.awaySince,
     })),
   lockSession: () =>
     set((state) => ({

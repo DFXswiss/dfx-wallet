@@ -188,6 +188,22 @@ describe('useAuthStore', () => {
       useAuthStore.getState().setAuthenticated(true);
       expect(useAuthStore.getState().sessionEpoch).toBe(initialEpoch + 1);
     });
+
+    it('starts the away time again only when a new session starts while the app is away', () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(2_000);
+      expect(useAuthStore.getState().awaySince).toBeNull();
+      useAuthStore.getState().setAuthenticated(true);
+      expect(useAuthStore.getState().awaySince).toBeNull();
+
+      useAuthStore.setState({ awaySince: 1_000 });
+      useAuthStore.getState().setAuthenticated(true);
+      expect(useAuthStore.getState().awaySince).toBe(1_000);
+
+      useAuthStore.getState().setAuthenticated(false);
+      now.mockReturnValue(3_000);
+      useAuthStore.getState().setAuthenticated(true);
+      expect(useAuthStore.getState().awaySince).toBe(3_000);
+    });
   });
 
   describe('lockSession', () => {

@@ -641,6 +641,46 @@ describe('VerifyPinScreen', () => {
     expect(mockAuthenticateBiometric).not.toHaveBeenCalled();
   });
 
+  it('does not prompt biometrics when a correct PIN clears an expired lockout', async () => {
+    // Keeps the requestAnimationFrame stub from beforeEach, which PIN entry needs.
+    jest.useFakeTimers({ doNotFake: ['requestAnimationFrame'] });
+    jest.setSystemTime(new Date('2026-10-01T00:00:00Z'));
+    mockAuthState.biometricEnabled = true;
+    mockAuthState.lockedUntil = Date.now() + 30_000;
+    mockVerifyPin.mockImplementation(async () => {
+      mockAuthState.lockedUntil = null;
+      return true;
+    });
+    let resolveUnlock: () => void = () => undefined;
+    mockUnlock.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveUnlock = resolve;
+        }),
+    );
+    const view = render(<VerifyPinScreen />);
+    act(() => {
+      jest.advanceTimersByTime(31_000);
+    });
+    expect(view.queryByTestId('verify-pin-locked')).toBeNull();
+
+    await enterPin(view.getByTestId, '123456');
+    expect(mockUnlock).toHaveBeenCalledTimes(1);
+    view.rerender(<VerifyPinScreen />);
+    await act(async () => {});
+    expect(mockAuthenticateBiometric).not.toHaveBeenCalled();
+
+    // The button does not start a second unlock either.
+    await act(async () => {
+      fireEvent.press(view.getByTestId('verify-pin-biometric-button'));
+    });
+    expect(mockAuthenticateBiometric).not.toHaveBeenCalled();
+
+    await act(async () => resolveUnlock());
+    expect(mockUnlock).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith('/(auth)/(tabs)/dashboard');
+  });
+
   it('auto-prompts biometric unlock on mount when enabled', async () => {
     mockAuthState.biometricEnabled = true;
     const { getByTestId, getByLabelText, UNSAFE_getByType } = render(<VerifyPinScreen />);

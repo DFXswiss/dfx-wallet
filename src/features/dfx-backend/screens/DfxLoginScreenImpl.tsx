@@ -6,6 +6,8 @@ import { AppHeader, GlassInputField, Icon, PrimaryButton, ScreenContainer } from
 import { isLocalSessionEndedError } from '@/features/dfx-backend/session-guard';
 import { useDfxAuth } from '@/hooks';
 import { dfxApi, dfxAuthService, decodeDfxJwt } from '@/features/dfx-backend/services';
+import { DfxAuthFlowInvalidatedError } from '@/features/dfx-backend/services/auth-service';
+import { useAuthStore } from '@/store';
 import { Typography, useColors, type ThemeColors } from '@/theme';
 
 type Stage = 'enterMail' | 'sending' | 'verify' | 'success';
@@ -81,7 +83,14 @@ export default function DfxLoginScreen() {
         setError(t('dfxLogin.notVerifiedYet'));
       }
     } catch (err) {
-      if (isLocalSessionEndedError(err)) return;
+      if (err instanceof DfxAuthFlowInvalidatedError) return;
+      if (isLocalSessionEndedError(err)) {
+        // The token was dropped above; without a new one DFX is signed out.
+        if (dfxAuthService.getAccessToken() === null) {
+          useAuthStore.getState().setDfxAuthenticated(false);
+        }
+        return;
+      }
       setError(err instanceof Error ? err.message : t('dfxLogin.verifyError'));
     } finally {
       setBusy(false);

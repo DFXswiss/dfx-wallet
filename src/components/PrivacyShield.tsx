@@ -22,6 +22,9 @@ export function PrivacyShield() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', setAppState);
+    // React Native does not repeat a change that came after the first render but
+    // before this subscription; without this the shield could stay up at launch.
+    setAppState(AppState.currentState);
     return () => subscription.remove();
   }, []);
 

@@ -53,7 +53,7 @@
     "bare-pipe": "4.2.2",
     "bare-signals": "4.2.0",
     "bare-tcp": "2.2.2",
-    "bare-tls": "3.1.4",
+    "bare-tls": "3.2.1",
     "bare-zlib": "1.3.1",
     "bech32": "2.0.0",
     "bip39": "3.1.0",
