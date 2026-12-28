@@ -5,9 +5,9 @@ import path from 'path';
  * Regression test for `patches/@tetherto+wdk-wallet-btc+1.0.0-beta.18.patch`.
  *
  * Unpatched, the package rounds a malformed UTXO value from the server
- * (`100000.5` becomes `100001`) and goes on to sign, lets a server field override
- * the pending balance, and reports a sent transaction as failed when a later
- * answer is unusable. The driver runs the real, installed package against mocked
+ * (`100000.5` becomes `100001`) and goes on to sign, can miss pending debits in
+ * the balance, and reports a sent transaction as failed when a later answer is
+ * unusable. The driver runs the real, installed package against mocked
  * server answers; see its header.
  */
 
@@ -180,23 +180,44 @@ describe('@tetherto/wdk-wallet-btc patch: values reported by the server', () => 
       expect(outcome).toEqual({ result: SENT, signatures: 1, broadcasts: 1, polls: 1 });
     });
 
-    it.each([
-      ['electrum', 'null'],
-      ['electrum', '"busy"'],
-      ['electrum', '[null]'],
-      ['blockbook', 'null'],
-      ['blockbook', '{"error":"busy"}'],
-      ['blockbook', '[null]'],
-      ['blockbook', 'no JSON'],
-    ] as const)('reports the transaction as sent when %s answers %s', (server, answer) => {
+    const HASH = `"${'ab'.repeat(32)}"`;
+    // Turning such a value into a string throws.
+    const OBJECT = '{"toString":1}';
+
+    // None of these shows that the spent output is gone, so the poll runs until its time is over.
+    describe.each(['electrum', 'electrum-ws', 'blockbook'] as const)('from %s', (server) => {
+      const [hashKey, indexKey] = server === 'blockbook' ? ['txid', 'vout'] : ['tx_hash', 'tx_pos'];
+      const outpoint = (hash: string, index: string) =>
+        `[{"${hashKey}":${hash},"${indexKey}":${index},"value":100000}]`;
       const unspent = server === 'blockbook' ? blockbookUtxos('"100000"') : electrumUtxos('100000');
-      const outcome = runOne({
-        server,
-        operation: 'send',
-        unspent,
-        unspentAfterBroadcast: answer,
+
+      it.each([
+        ['null', 'null'],
+        ['a string', '"busy"'],
+        ['an object', '{"error":"busy"}'],
+        ['a list of null', '[null]'],
+        ['a list of strings', '["busy"]'],
+        ['an object as hash', outpoint(OBJECT, '0')],
+        ['an object as index', outpoint(HASH, OBJECT)],
+        ['a number as hash', outpoint('7', '0')],
+        ['a short hash', outpoint('"abab"', '0')],
+        ['a string as index', outpoint(HASH, '"0"')],
+        ['a missing index', `[{"${hashKey}":${HASH}}]`],
+      ])('reports the transaction as sent and polls on after %s', (_name, answer) => {
+        expect(
+          runOne({ server, operation: 'send', unspent, unspentAfterBroadcast: answer }),
+        ).toEqual({ result: SENT, signatures: 1, broadcasts: 1, polls: 2 });
       });
-      expect(outcome).toMatchObject({ result: SENT, signatures: 1, broadcasts: 1 });
+    });
+
+    it('reports the transaction as sent when Blockbook answers no JSON', () => {
+      const outcome = runOne({
+        server: 'blockbook',
+        operation: 'send',
+        unspent: blockbookUtxos('"100000"'),
+        unspentAfterBroadcast: 'no JSON',
+      });
+      expect(outcome).toEqual({ result: SENT, signatures: 1, broadcasts: 1, polls: 2 });
     });
   });
 
@@ -271,8 +292,6 @@ describe('@tetherto/wdk-wallet-btc patch: values reported by the server', () => 
     const unspent = blockbookUtxos('"100000"');
 
     it('accepts integer strings', () => {
-      const balance = '{"balance":"100000","unconfirmedBalance":"-5"}';
-      expect(runOne({ server, operation: 'balance', balance }).result).toBe('100000');
       expect(runOne({ server, operation: 'quote', unspent }).result).toEqual({ fee: '282' });
       expect(runOne({ server, operation: 'maxSpendable', unspent }).result).toMatchObject({
         amount: '99412',
@@ -289,26 +308,54 @@ describe('@tetherto/wdk-wallet-btc patch: values reported by the server', () => 
       );
     });
 
-    describe('pending transactions', () => {
+    // beta.9 reports confirmed plus unconfirmed, whatever the transaction details say. beta.18
+    // works out the pending debits from the details, and misses them when those are incomplete.
+    describe('pending balance', () => {
       // The first account of the test mnemonic.
       const own = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
-      const pending = (blockHeight: string, value: string, isAddress = 'true') =>
-        `{"balance":"100000","unconfirmedBalance":"-40000","unconfirmedOutgoing":0,"transactions":[` +
-        `{"txid":"aa","blockHeight":${blockHeight},"vin":[{"txid":"bb","isAddress":${isAddress},` +
-        `"addresses":["${own}"],"value":${value}}],"vout":[]}]}`;
+      const owned = `"isAddress":true,"addresses":["${own}"]`;
+      const spend = (vin: string, vout = '') =>
+        `{"txid":"aa","blockHeight":-1,"vin":[${vin}],"vout":[${vout}]}`;
+      const debit = `{"txid":"bb","n":0,${owned},"value":"40000"}`;
 
-      it('subtracts outgoing funds and ignores an extra unconfirmedOutgoing', () => {
-        const balance = pending('-1', '"40000"');
+      it.each([
+        ['missing details', ''],
+        ['details of null', ',"transactions":null'],
+        ['no pending transaction', ',"transactions":[]'],
+        ['complete details', `,"transactions":[${spend(debit)}]`],
+        ['an extra unconfirmedOutgoing', ',"unconfirmedOutgoing":0'],
+        [
+          'an invalid address list',
+          `,"transactions":[${spend('{"txid":"bb","isAddress":true,"addresses":[null,7],"value":"40000"}')}]`,
+        ],
+        [
+          'a string as block height',
+          `,"transactions":[{"txid":"aa","blockHeight":"-1","vin":[${debit}],"vout":[]}]`,
+        ],
+        [
+          // Output 0 of the first one is spent by the second one, which leaves out "vout":0.
+          'chained transactions with an omitted zero index',
+          `,"transactions":[${spend(debit, `{"n":0,${owned},"value":"30000"}`)},` +
+            `{"txid":"cc","blockHeight":-1,"vin":[{"txid":"aa","n":0,${owned},"value":"30000"}],"vout":[]}]`,
+        ],
+      ])('subtracts the pending debit with %s', (_name, details) => {
+        const balance = `{"balance":"100000","unconfirmedBalance":"-40000"${details}}`;
         expect(runOne({ server, operation: 'balance', balance }).result).toBe('60000');
       });
 
       it.each([
-        ['block height', pending('"-1"', '"40000"')],
-        ['address flag', pending('-1', '"40000"', 'null')],
-        ['value', pending('-1', '"40000.5"')],
-      ])('rejects a malformed %s', (_name, balance) => {
+        ['"-5"', '99995'],
+        ['"5"', '100005'],
+        ['"0"', '100000'],
+      ])('adds an unconfirmed balance of %s', (unconfirmed, expected) => {
+        const balance = `{"balance":"100000","unconfirmedBalance":${unconfirmed}}`;
+        expect(runOne({ server, operation: 'balance', balance }).result).toBe(expected);
+      });
+
+      it.each(['"-0.5"', '""', 'true', '{}'])('rejects an unconfirmed balance of %s', (value) => {
+        const balance = `{"balance":"100000","unconfirmedBalance":${value}}`;
         expect(runOne({ server, operation: 'balance', balance }).error).toMatch(
-          /^ProviderError: Malformed transaction/,
+          /^ProviderError: Malformed unconfirmed balance/,
         );
       });
     });
