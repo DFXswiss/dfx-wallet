@@ -62,8 +62,9 @@ makes later phases possible. None of it requires design or product input.
 - [x] First cleanup PR merged (#20: `uuid` + `@xmldom/xmldom` overrides
       to clear initial Dependabot alerts).
 - [x] `npm audit --audit-level=high` runs as a blocking, required CI job.
-- [x] Dependabot enabled for `npm` + `github-actions`, weekly Monday,
-      target `develop` (`.github/dependabot.yml`).
+- [x] Dependabot version updates switched off (owner decision of
+      2027-01-02): the repository carries no `.github/dependabot.yml`, and
+      dependency updates are ordinary pull requests against `develop`.
 - [x] GitHub CodeQL workflow for `javascript-typescript` with the
       `security-and-quality` query suite, weekly schedule + on push/PR
       to `main`/`develop` (`.github/workflows/codeql.yml`).
